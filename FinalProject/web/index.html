@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chris the Marionette</title>
+<title>Chris the Mari-Anne-ette</title>
 <style>
   :root {
     --bg: #101317; --panel: #181c22; --line: #2a3038; --text: #e8eaed; --dim: #9aa3ad;
@@ -16,13 +16,14 @@
   #stage { position: relative; overflow: hidden; background: radial-gradient(ellipse at 50% 0%, #2a2430 0%, #101317 70%); }
   #cv { position: absolute; inset: 0; width: 100%; height: 100%; }
   #cam { display: none; }
-  #hint { position: absolute; left: 16px; bottom: 14px; color: var(--dim); font-size: 13px; max-width: 70%; }
+  #hint { position: absolute; left: 16px; bottom: 14px; color: #fff; font-size: 13px; max-width: 70%; background: rgba(16,19,23,.55); padding: 6px 10px; border-radius: 8px; }
   #camBtn { position: absolute; right: 16px; bottom: 14px; }
   aside { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column;
     min-height: 0; }
   header { padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
-  h1 { margin: 0 0 8px; font-size: 18px; letter-spacing: .2px; }
+  h1 { margin: 0 0 4px; font-size: 18px; letter-spacing: .2px; }
   h1 span { color: var(--accent); }
+  .subtitle { color: var(--dim); font-style: italic; font-size: 13px; margin: -4px 0 8px; }
   .pills { display: flex; flex-wrap: wrap; gap: 6px; }
   .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--dim); }
   .pill.ok { color: var(--ok); border-color: #2d5a45; } .pill.bad { color: var(--bad); border-color: #5a2d2a; }
@@ -71,13 +72,15 @@
   <div id="stage">
     <video id="cam" playsinline muted></video>
     <canvas id="cv"></canvas>
-    <div id="hint">Hold one hand up to the camera: it's the marionette's control bar. Curl a finger to pull its string.
-      Tilt your hand to turn Chris's head. Or type a command on the right: the LLM on the UNO Q plans it.</div>
+    <div id="hint">Puppeteer with one or two hands. Lift a finger to pull its string; relax it and the limb drops.
+      Two hands: each works one side (index shoulder, middle elbow, ring hip, pinky knee, thumb foot); hold one hand lower to lean.
+      Tilt your hands to turn Chris's head. Or type a command on the right: the LLM on the UNO Q plans it.</div>
     <button id="camBtn">Start camera</button>
   </div>
   <aside>
     <header>
-      <h1>Chris the <span>Marionette</span></h1>
+      <h1>Chris the <span>Mari-Anne-ette</span></h1>
+      <div class="subtitle">Who's really pulling all the strings...?</div>
       <div class="pills">
         <span class="pill" id="pMqtt">MQTT …</span>
         <span class="pill" id="pBoard">UNO Q …</span>
@@ -124,9 +127,11 @@ const T = { cmd: `${BASE}/cmd`, status: `${BASE}/status`, reply: `${BASE}/reply`
 const $ = id => document.getElementById(id);
 
 // ------------------------------------------------------------ puppet state ---
-const REST = { head: 0, left_arm: 10, right_arm: 10, left_leg: 0, right_leg: 0, tilt: 0, lift: 0 };
+const REST = { head: 0, left_arm: 10, right_arm: 10, left_leg: 0, right_leg: 0, tilt: 0, lift: 0, lean: 0,
+               left_elbow: 15, right_elbow: 15, left_knee: 0, right_knee: 0, left_foot: 0, right_foot: 0 };
 const cur = { ...REST }, vel = {}, target = { ...REST };
 for (const j in REST) vel[j] = 0;
+window.puppet = { cur, target };      // handy for debugging in the browser console
 let llmPose = null, llmUntil = 0, face = "idle", speech = "", speechUntil = 0, matrixText = "", matrixT0 = 0;
 let handPose = null, handSeen = 0;
 
@@ -276,7 +281,7 @@ $("camBtn").onclick = async () => {
     const fileset = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
     const opts = delegate => ({ baseOptions: { delegate,
       modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task" },
-      runningMode: "VIDEO", numHands: 1 });
+      runningMode: "VIDEO", numHands: 2 });
     try { landmarker = await HandLandmarker.createFromOptions(fileset, opts("GPU")); }
     catch (e) { landmarker = await HandLandmarker.createFromOptions(fileset, opts("CPU")); }
     video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 960, height: 540 }, audio: false });
@@ -286,36 +291,74 @@ $("camBtn").onclick = async () => {
   }
 };
 
-const fingerRange = {};          // per-finger running min/max of extension, so any hand distance works
 const TIPS = [4, 8, 12, 16, 20];
-function curlOf(lm, tip) {
-  const d = (a, b) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y);
-  const palm = d(0, 9) || 1e-6;
-  const r = tip === 4 ? d(4, 17) / palm : d(tip, 0) / palm;
-  const g = fingerRange[tip] || (fingerRange[tip] = tip === 4 ? { lo: 0.75, hi: 1.25 } : { lo: 1.0, hi: 1.8 });
-  g.lo = Math.min(g.lo, r); g.hi = Math.max(g.hi, r);
-  return Math.max(0, Math.min(1, (g.hi - r) / Math.max(0.3, g.hi - g.lo)));
+// Joints of each finger from its base to its tip (MediaPipe's numbering, 0 = wrist).
+const CHAINS = { 4: [0, 1, 2, 3, 4], 8: [0, 5, 6, 7, 8], 12: [0, 9, 10, 11, 12], 16: [0, 13, 14, 15, 16], 20: [0, 17, 18, 19, 20] };
+// Degrees of bend: lifted (straight) finger -> string pulled -> limb up.
+const BEND = { 4: [20, 80], 8: [45, 170], 12: [45, 170], 16: [45, 170], 20: [45, 170] };
+// How bent a finger is, from the 3D "world" landmarks (meters, centered on the
+// hand). Joint angles stay the same when the hand tilts toward or away from
+// the camera, unlike distances measured in the 2D image.
+function bendOf(w, tip) {
+  const c = CHAINS[tip]; let total = 0;
+  for (let i = tip === 4 ? 2 : 1; i < c.length - 1; i++) {
+    const a = w[c[i - 1]], b = w[c[i]], d = w[c[i + 1]];
+    const u = [b.x - a.x, b.y - a.y, b.z - a.z], v = [d.x - b.x, d.y - b.y, d.z - b.z];
+    const cos = (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (Math.hypot(...u) * Math.hypot(...v) || 1);
+    total += Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI;
+  }
+  return total;
 }
-let lastLive = 0, hand = null;
+const liftSmooth = {};
+function liftOf(w, tip) {               // 0 = finger relaxed/bent (limb hangs), 1 = finger lifted straight
+  const [lo, hi] = BEND[tip];
+  const raw = 1 - Math.max(0, Math.min(1, (bendOf(w, tip) - lo) / (hi - lo)));
+  liftSmooth[tip] = liftSmooth[tip] === undefined ? raw : liftSmooth[tip] + 0.35 * (raw - liftSmooth[tip]);
+  return liftSmooth[tip];
+}
+let lastLive = 0, hands = [];
+function readHand(lm, w) {
+  const pts = lm.map(p => toScreen(p.x, p.y));
+  const L = Object.fromEntries(TIPS.map(t => [t, liftOf(w, t, lm)]));
+  let roll = Math.atan2(pts[17].y - pts[5].y, pts[17].x - pts[5].x) * 180 / Math.PI;   // hand tilt
+  if (roll > 90) roll -= 180; if (roll < -90) roll += 180;
+  roll = Math.sign(roll) * Math.max(0, Math.abs(roll) - 8);                 // dead zone: a level hand looks ahead
+  return { pts, L, roll, palm: { x: (pts[0].x + pts[9].x) / 2, y: (pts[0].y + pts[9].y) / 2 } };
+}
 function trackHand(now) {
   if (!camOn || video.readyState < 2) return;
   const res = landmarker.detectForVideo(video, now);
-  const lm = res.landmarks && res.landmarks[0];
-  if (!lm) { hand = null; if (Date.now() - handSeen > 600) pill("pHand", "hand: looking", ""); return; }
-  handSeen = Date.now(); pill("pHand", "hand: puppeteering", "ok");
-  const pts = lm.map(p => toScreen(p.x, p.y));
-  // Strings go to parts by where the fingertips are on screen, so either hand works:
-  // outer fingers -> arms, next ones in -> legs, middle -> head (nod).
-  const order = TIPS.map(t => ({ t, x: pts[t].x })).sort((a, b) => a.x - b.x).map(o => o.t);
-  const c = Object.fromEntries(TIPS.map(t => [t, curlOf(lm, t)]));
-  const roll = Math.atan2(pts[17].y - pts[5].y, pts[17].x - pts[5].x);   // hand tilt
-  let rollDeg = roll * 180 / Math.PI; if (rollDeg > 90) rollDeg -= 180; if (rollDeg < -90) rollDeg += 180;
-  handPose = {
-    right_arm: 10 + 160 * c[order[0]], right_leg: 85 * c[order[1]], tilt: 45 * c[order[2]],
-    left_leg: 85 * c[order[3]], left_arm: 10 + 160 * c[order[4]],
-    head: Math.max(-90, Math.min(90, -rollDeg * 1.6)), lift: 0,
-  };
-  hand = { pts, order, palm: { x: (pts[0].x + pts[9].x) / 2, y: (pts[0].y + pts[9].y) / 2 } };
+  const all = res.landmarks || [];
+  if (!all.length) { hands = []; if (Date.now() - handSeen > 600) pill("pHand", "hand: looking", ""); return; }
+  handSeen = Date.now();
+  hands = all.map((lm, i) => readHand(lm, (res.worldLandmarks && res.worldLandmarks[i]) || lm))
+             .sort((a, b) => a.palm.x - b.palm.x);                            // screen-left hand first
+  const yaw = v => Math.max(-90, Math.min(90, -v * 1.6));
+  if (hands.length === 1) {
+    // One hand: strings go to parts by where the fingertips are on screen, so either hand works.
+    // Outer fingers -> arms, next ones in -> legs, middle -> head string (lifts the whole doll).
+    const h = hands[0];
+    h.order = TIPS.map(t => ({ t, x: h.pts[t].x })).sort((a, b) => a.x - b.x).map(o => o.t);
+    h.attach = ["right_hand", "right_knee", "head", "left_knee", "left_hand"];
+    const L = h.L, o = h.order;
+    handPose = { ...REST, right_arm: 10 + 160 * L[o[0]], right_leg: 80 * L[o[1]], lift: 30 * L[o[2]],
+                 left_leg: 80 * L[o[3]], left_arm: 10 + 160 * L[o[4]], head: yaw(h.roll) };
+    pill("pHand", "hand: puppeteering (1 hand)", "ok");
+  } else {
+    // Two hands: the screen-left hand works Chris's right side (he faces you), the other his left.
+    // index = shoulder, middle = elbow, ring = hip, pinky = knee, thumb = foot.
+    handPose = { ...REST, head: yaw((hands[0].roll + hands[1].roll) / 2) };
+    hands.slice(0, 2).forEach((h, i) => {
+      const side = i === 0 ? "right" : "left", L = h.L;
+      h.order = [8, 12, 16, 20, 4];
+      h.attach = [`${side}_elbow`, `${side}_hand`, `${side}_knee`, `${side}_foot`, `${side}_toe`];
+      Object.assign(handPose, { [`${side}_arm`]: 10 + 160 * L[8], [`${side}_elbow`]: 130 * L[12],
+        [`${side}_leg`]: 80 * L[16], [`${side}_knee`]: 110 * L[20], [`${side}_foot`]: 40 * L[4] });
+    });
+    const dy = hands[1].palm.y - hands[0].palm.y, dx = Math.max(60, hands[1].palm.x - hands[0].palm.x);
+    handPose.lean = Math.max(-25, Math.min(25, Math.atan2(dy, dx) * 180 / Math.PI));   // lower hand -> lean that way
+    pill("pHand", "hands: puppeteering (2 hands)", "ok");
+  }
   if (Date.now() - lastLive > 250 && client.connected) {
     lastLive = Date.now();
     client.publish(T.live, JSON.stringify({ joints: roundAll(handPose), src: "hand" }));
@@ -325,10 +368,10 @@ const roundAll = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, M
 
 // --------------------------------------------------------------- rendering ---
 const cv = $("cv"), ctx = cv.getContext("2d");
-let W = 0, H = 0, DPR = 1;
+let W = 0, H = 0, DPR = 1, scenery = null;
 function resize() {
   DPR = window.devicePixelRatio || 1; W = cv.clientWidth; H = cv.clientHeight;
-  cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0); scenery = null;
 }
 addEventListener("resize", resize); resize();
 let fit = { s: 1, ox: 0, oy: 0 };
@@ -348,11 +391,11 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (camOn) { try { trackHand(now); } catch (e) { /* skip a bad frame */ } }
 
-  // who drives the puppet: LLM keyframes > hand > idle
-  const tNow = Date.now();
+  // who drives the puppet: LLM keyframes > hands > idle
+  const tNow = Date.now(), handsUp = hands.length && tNow - handSeen < 600;
   let src = REST;
   if (llmPose && tNow < llmUntil) src = llmPose;
-  else if (handPose && tNow - handSeen < 600) src = handPose;
+  else if (handPose && handsUp) src = handPose;
   for (const j in REST) target[j] = src[j] ?? REST[j];
   if (src === REST) target.head = 8 * Math.sin(now / 1400);
   for (const j in REST) {               // springs: smooth, slightly bouncy, like a puppet on strings
@@ -360,11 +403,14 @@ function frame(now) {
     vel[j] += ((target[j] - cur[j]) * k - vel[j] * c) * dt; cur[j] += vel[j] * dt;
   }
 
-  // the control bar follows the hand (or the mouse); the body swings under it like a pendulum
+  // the control bar follows the hand(s) (or the mouse); the body swings under it like a pendulum
   let ax = W * 0.5, ay = H * 0.16;
-  if (hand && tNow - handSeen < 600) { ax = hand.palm.x; ay = Math.min(H * 0.45, hand.palm.y); }
-  else if (mouse && tNow - mouse.t < 3000) { ax = mouse.x; ay = Math.min(H * 0.45, mouse.y); }
-  const px = anchor.x || ax; anchor.x += (ax - anchor.x) * Math.min(1, dt * 10); anchor.y += (ay - anchor.y) * Math.min(1, dt * 10);
+  if (handsUp) {
+    ax = hands.reduce((a, h) => a + h.palm.x, 0) / hands.length;
+    ay = Math.min(H * 0.45, hands.reduce((a, h) => a + h.palm.y, 0) / hands.length);
+  } else if (mouse && tNow - mouse.t < 3000) { ax = mouse.x; ay = Math.min(H * 0.45, mouse.y); }
+  if (!anchor.x) { anchor.x = ax; anchor.y = ay; }      // start centered, no swing
+  const px = anchor.x; anchor.x += (ax - anchor.x) * Math.min(1, dt * 10); anchor.y += (ay - anchor.y) * Math.min(1, dt * 10);
   const accel = ((anchor.x - px) / Math.max(dt, 1e-3) - anchor.vx) / Math.max(dt, 1e-3); anchor.vx = (anchor.x - px) / Math.max(dt, 1e-3);
   swingV += (-14 * Math.sin(swing) - 1.6 * swingV - accel * 0.004) * dt; swing += swingV * dt;
   swing = Math.max(-0.6, Math.min(0.6, swing));
@@ -373,67 +419,170 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-function draw(now) {
-  ctx.clearRect(0, 0, W, H);
-  if (camOn && video.readyState >= 2) {     // mirrored, dimmed webcam
-    toScreen(0, 0);
-    const { s, ox, oy } = fit;
-    ctx.save(); ctx.globalAlpha = 0.35; ctx.translate(W, 0); ctx.scale(-1, 1);
-    ctx.drawImage(video, ox, oy, video.videoWidth * s, video.videoHeight * s); ctx.restore();
+// ---- background: the Kaisertal (Kaiserbach valley) under the Wilder Kaiser, Tyrol ----
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function buildScenery() {
+  const c = document.createElement("canvas"); c.width = W * DPR; c.height = H * DPR;
+  const g = c.getContext("2d"); g.scale(DPR, DPR); const R = rng(7);
+  // sky
+  let gr = g.createLinearGradient(0, 0, 0, H * 0.6); gr.addColorStop(0, "#5f9fd6"); gr.addColorStop(1, "#dcecf6");
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 5; i++) {                       // a few soft clouds
+    const cx = R() * W, cy = H * (0.05 + R() * 0.15), s = 30 + R() * 50;
+    g.fillStyle = "rgba(255,255,255,.75)";
+    for (let k = 0; k < 5; k++) { g.beginPath(); g.ellipse(cx + (k - 2) * s * 0.55, cy + Math.sin(k * 2) * s * 0.12, s * 0.6, s * 0.32, 0, 0, 7); g.fill(); }
   }
-  const S = Math.min(W, H) / 620;
-  const L = 150 * S;                         // string length
-  const bodyTop = { x: anchor.x + Math.sin(swing) * L, y: anchor.y + Math.cos(swing) * L - cur.lift * 2.2 * S };
-  const tilt = deg(cur.tilt);
+  // the Wilder Kaiser: jagged grey limestone, Ellmauer Halt and Totenkirchl the tallest spikes
+  const peaks = [[0, .44], [.05, .33], [.1, .38], [.16, .22], [.2, .3], [.25, .17], [.29, .27], [.34, .14], [.39, .24],
+                 [.44, .19], [.5, .3], [.55, .2], [.61, .27], [.67, .16], [.72, .25], [.79, .21], [.85, .31], [.91, .24], [1, .4]];
+  const ridge = [];
+  for (let i = 0; i < peaks.length - 1; i++) {
+    const [x0, y0] = peaks[i], [x1, y1] = peaks[i + 1];
+    for (let k = 0; k < 6; k++) { const t = k / 6; ridge.push([(x0 + (x1 - x0) * t) * W, (y0 + (y1 - y0) * t + (k ? (R() - 0.5) * 0.025 : 0)) * H]); }
+  }
+  ridge.push([W, peaks.at(-1)[1] * H]);
+  const base = H * 0.56;
+  g.beginPath(); g.moveTo(0, base); ridge.forEach(([x, y]) => g.lineTo(x, y)); g.lineTo(W, base); g.closePath();
+  gr = g.createLinearGradient(0, H * 0.14, 0, base); gr.addColorStop(0, "#c9c4bd"); gr.addColorStop(1, "#8f8a84");
+  g.fillStyle = gr; g.fill();
+  for (const [px, py] of peaks.slice(1, -1)) {        // shadowed east faces + snow in the gullies
+    const x = px * W, y = py * H;
+    g.fillStyle = "rgba(70,66,62,.35)"; g.beginPath(); g.moveTo(x, y); g.lineTo(x + W * 0.05, base); g.lineTo(x + W * 0.012, base); g.closePath(); g.fill();
+    g.fillStyle = "rgba(255,255,255,.8)";              // a snow patch just under each summit
+    g.beginPath(); g.moveTo(x, y + 3); g.lineTo(x - W * 0.008, y + H * 0.035); g.lineTo(x + W * 0.004, y + H * 0.028);
+    g.lineTo(x + W * 0.012, y + H * 0.045); g.lineTo(x + W * 0.006, y + 3); g.closePath(); g.fill();
+  }
+  // forested slopes
+  g.fillStyle = "#3f6a3a"; g.beginPath(); g.moveTo(0, H * 0.5);
+  for (let x = 0; x <= W; x += W / 12) g.lineTo(x, H * (0.5 + 0.05 * Math.sin(x / W * 7 + 1)));
+  g.lineTo(W, H); g.lineTo(0, H); g.fill();
+  for (let i = 0; i < 160; i++) {                     // spruce trees
+    const x = R() * W, y = H * (0.5 + R() * 0.16), h = 14 + R() * 22;
+    g.fillStyle = R() < 0.5 ? "#2b4d2b" : "#24432a";
+    g.beginPath(); g.moveTo(x, y - h); g.lineTo(x - h * 0.32, y); g.lineTo(x + h * 0.32, y); g.fill();
+  }
+  // alpine meadow
+  gr = g.createLinearGradient(0, H * 0.62, 0, H); gr.addColorStop(0, "#8dbb55"); gr.addColorStop(1, "#5f9a3a");
+  g.fillStyle = gr; g.beginPath(); g.moveTo(0, H * 0.66);
+  for (let x = 0; x <= W; x += W / 10) g.lineTo(x, H * (0.65 + 0.025 * Math.sin(x / W * 5)));
+  g.lineTo(W, H); g.lineTo(0, H); g.fill();
+  // the Kaiserbach, winding down the valley
+  const brook = t => ({ x: W * (0.12 + 0.55 * t + 0.08 * Math.sin(t * 9)), y: H * (0.66 + 0.34 * t) });
+  for (const [wdt, col] of [[22, "#4f8fb8"], [12, "#7fb9dc"], [3, "rgba(255,255,255,.7)"]]) {
+    g.strokeStyle = col; g.lineCap = "round"; g.beginPath();
+    for (let t = 0; t <= 1.0001; t += 0.02) { const p = brook(t), ww = wdt * (0.4 + t); g.lineWidth = ww; t ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y); }
+    g.stroke();
+  }
+  // a wooden alpine hut with the Austrian flag
+  const hx = W * 0.8, hy = H * 0.7, hw = 70, hh = 34;
+  g.fillStyle = "#f2efe8"; g.fillRect(hx, hy - hh * 0.45, hw, hh * 0.45);
+  g.fillStyle = "#7a4a26"; g.fillRect(hx, hy - hh, hw, hh * 0.55);
+  g.fillStyle = "#5c5650"; g.beginPath(); g.moveTo(hx - 10, hy - hh); g.lineTo(hx + hw / 2, hy - hh - 22); g.lineTo(hx + hw + 10, hy - hh); g.fill();
+  g.fillStyle = "#3a2a1a"; for (const wx of [hx + 10, hx + hw - 22]) g.fillRect(wx, hy - hh + 6, 12, 10);
+  g.fillStyle = "#e3c25a"; g.fillRect(hx + 10, hy - hh + 6, 12, 10);
+  g.strokeStyle = "#555"; g.lineWidth = 2; g.beginPath(); g.moveTo(hx + hw + 22, hy); g.lineTo(hx + hw + 22, hy - 62); g.stroke();
+  [["#c8102e", 0], ["#fff", 1], ["#c8102e", 2]].forEach(([col, k]) => { g.fillStyle = col; g.fillRect(hx + hw + 23, hy - 62 + k * 6, 26, 6); });
+  g.fillStyle = "rgba(255,255,255,.85)"; g.font = "600 13px system-ui";
+  g.fillText("Kaisertal · Kaiserbach, Tirol", 14, 22);
+  return c;
+}
+function drawCamInset() {
+  const iw = Math.min(240, W * 0.25), ih = iw * video.videoHeight / video.videoWidth, x = W - iw - 14, y = 14;
+  ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, iw, ih, 10); ctx.clip();
+  ctx.translate(x + iw, y); ctx.scale(-1, 1); ctx.drawImage(video, 0, 0, iw, ih); ctx.restore();
+  ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(x, y, iw, ih, 10); ctx.stroke();
+}
 
-  // body geometry (front view; the doll faces you, so its right side is on screen-left)
-  const torsoW = 78 * S, torsoH = 92 * S * (1 - 0.25 * Math.sin(tilt));
-  const tx = bodyTop.x - torsoW / 2, ty = bodyTop.y;
-  const shoulderL = { x: tx + 4 * S, y: ty + 12 * S }, shoulderR = { x: tx + torsoW - 4 * S, y: ty + 12 * S };
-  const hipL = { x: bodyTop.x - 18 * S, y: ty + torsoH - 4 * S }, hipR = { x: bodyTop.x + 18 * S, y: ty + torsoH - 4 * S };
+// ---- the puppet ----
+const C = { skin: "#f1c9a5", skinLine: "#c99a77", shirt: "#f7f5ef", shirtLine: "#c9c4b8", leather: "#6e4526",
+            leatherLine: "#43281a", sock: "#ebe3cf", sockBand: "#3f6b3a", shoe: "#3b2414", strap: "#4a2c17", hat: "#3e5f3a" };
+function draw(now) {
+  if (!scenery) scenery = buildScenery();
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(scenery, 0, 0); ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (camOn && video.readyState >= 2) { toScreen(0, 0); drawCamInset(); }
+
+  const S = Math.min(W, H) / 640;
+  const Ls = 150 * S;                                          // string length
+  const top = { x: anchor.x + Math.sin(swing) * Ls, y: anchor.y + Math.cos(swing) * Ls - cur.lift * 2.2 * S };
+  const lean = deg(cur.lean || 0) + swing * 0.5, tilt = deg(cur.tilt);
+
+  // Geometry in the doll's own frame (origin = top of torso), then rotated by the lean.
+  const torsoW = 86 * S, torsoH = 104 * S * (1 - 0.25 * Math.sin(tilt));
+  const P = {}, at = (x, y) => ({ x, y });
+  const limb = (o, angle, len, side) => at(o.x + side * Math.sin(deg(angle)) * len, o.y + Math.cos(deg(angle)) * len);
+  P.shoulder_r = at(-torsoW / 2 + 5 * S, 14 * S); P.shoulder_l = at(torsoW / 2 - 5 * S, 14 * S);
+  P.hip_r = at(-20 * S, torsoH - 6 * S); P.hip_l = at(20 * S, torsoH - 6 * S);
+  const up = 40 * S, fore = 38 * S, thigh = 46 * S, shin = 46 * S;
+  for (const [side, sg] of [["r", -1], ["l", 1]]) {
+    const n = sg < 0 ? "right" : "left";
+    P[`elbow_${side}`] = limb(P[`shoulder_${side}`], cur[`${n}_arm`], up, sg);
+    P[`hand_${side}`] = limb(P[`elbow_${side}`], cur[`${n}_arm`] + cur[`${n}_elbow`], fore, sg);
+    const legA = cur[`${n}_leg`] * 0.9;
+    P[`knee_${side}`] = limb(P[`hip_${side}`], legA, thigh, sg);
+    P[`foot_${side}`] = limb(P[`knee_${side}`], legA - cur[`${n}_knee`], shin, sg);
+    P[`toe_${side}`] = limb(P[`foot_${side}`], legA - cur[`${n}_knee`] + 90 - cur[`${n}_foot`], 16 * S, sg);
+  }
   const headR = 36 * S;
-  const headC = { x: bodyTop.x + Math.sin(tilt) * 4 * S, y: ty - headR - 6 * S + Math.sin(tilt) * 34 * S };
-  const limb = (o, angle, len, side) => ({ x: o.x + side * Math.sin(deg(angle)) * len, y: o.y + Math.cos(deg(angle)) * len });
-  const armLen = 74 * S, legLen = 86 * S;
-  const handSL = limb(shoulderL, cur.right_arm, armLen, -1), handSR = limb(shoulderR, cur.left_arm, armLen, 1);
-  const kneeL = limb(hipL, cur.right_leg * 0.9, legLen * 0.55, -1), kneeR = limb(hipR, cur.left_leg * 0.9, legLen * 0.55, 1);
-  const footL = limb(hipL, cur.right_leg * 0.9, legLen, -1), footR = limb(hipR, cur.left_leg * 0.9, legLen, 1);
-  const headTop = { x: headC.x, y: headC.y - headR };
+  P.head = at(Math.sin(tilt) * 4 * S, -headR - 8 * S + Math.sin(tilt) * 34 * S);
+  P.hatTop = at(P.head.x, P.head.y - headR - 26 * S);
+  const world = p => ({ x: top.x + p.x * Math.cos(lean) - p.y * Math.sin(lean), y: top.y + p.x * Math.sin(lean) + p.y * Math.cos(lean) });
+  const attachPt = name => {
+    const [part, side] = name.split("_");                     // e.g. "right_hand" -> hand_r
+    if (name === "head") return world(P.hatTop);
+    return world(P[`${side}_${part === "right" ? "r" : "l"}`]);
+  };
 
-  // strings: from fingertips when a hand is up, otherwise from a wooden control bar
-  const attach = [handSL, kneeL, headTop, kneeR, handSR];
-  ctx.lineWidth = 1; ctx.strokeStyle = "rgba(240,230,200,.55)";
-  if (hand && Date.now() - handSeen < 600) {
-    hand.order.forEach((tip, i) => line(hand.pts[tip], attach[i]));
-    drawHand(hand.pts);
+  // strings: from fingertips when hands are up, otherwise from a wooden control bar
+  ctx.lineWidth = 1; ctx.strokeStyle = "rgba(255,250,235,.7)";
+  if (hands.length && Date.now() - handSeen < 600) {
+    for (const h of hands.slice(0, 2)) { h.order.forEach((tip, i) => line(h.pts[tip], attachPt(h.attach[i]))); drawHand(h.pts); }
   } else {
     const bx = anchor.x, by = anchor.y;
-    ctx.save(); ctx.strokeStyle = "#a07a4a"; ctx.lineWidth = 8 * S; ctx.lineCap = "round";
+    ctx.save(); ctx.strokeStyle = "#8a5f33"; ctx.lineWidth = 8 * S; ctx.lineCap = "round";
     line({ x: bx - 95 * S, y: by }, { x: bx + 95 * S, y: by }); line({ x: bx, y: by - 30 * S }, { x: bx, y: by + 30 * S }); ctx.restore();
     const src = [{ x: bx - 95 * S, y: by }, { x: bx - 40 * S, y: by + 30 * S }, { x: bx, y: by - 30 * S }, { x: bx + 40 * S, y: by + 30 * S }, { x: bx + 95 * S, y: by }];
-    ctx.strokeStyle = "rgba(240,230,200,.55)"; ctx.lineWidth = 1;
-    src.forEach((p, i) => line(p, attach[i]));
+    ctx.strokeStyle = "rgba(255,250,235,.7)"; ctx.lineWidth = 1;
+    ["right_hand", "right_knee", "head", "left_knee", "left_hand"].forEach((a, i) => line(src[i], attachPt(a)));
   }
 
-  // limbs
-  const wood = "#d9b98c", woodDark = "#9c7b52";
-  ctx.lineCap = "round";
-  for (const [a, b, w] of [[hipL, footL, 16], [hipR, footR, 16]]) seg(a, b, w * S, woodDark);
-  for (const [f] of [[footL], [footR]]) dot(f, 11 * S, "#5b4630");
-  // torso with the UNO Q's LED matrix as the chest
-  ctx.fillStyle = "#2f6f8f"; roundRect(tx, ty, torsoW, torsoH, 14 * S); ctx.fill();
-  ctx.strokeStyle = "#1d4a61"; ctx.lineWidth = 2; ctx.stroke();
-  drawMatrix(bodyTop.x, ty + torsoH * 0.52, 4.6 * S, now);
-  for (const [a, b] of [[shoulderL, handSL], [shoulderR, handSR]]) seg(a, b, 14 * S, wood);
-  dot(handSL, 9 * S, wood); dot(handSR, 9 * S, wood);
-  // neck + head (Chris)
-  seg({ x: bodyTop.x, y: ty + 2 }, { x: headC.x, y: headC.y + headR * 0.8 }, 12 * S, woodDark);
-  drawHead(headC, headR, deg(cur.head));
+  ctx.save(); ctx.translate(top.x, top.y); ctx.rotate(lean); ctx.lineCap = "round";
+  // legs: Lederhosen to the knee, bare knee, wool knee socks, Haferlschuhe
+  for (const sd of ["r", "l"]) {
+    seg2(P[`hip_${sd}`], P[`knee_${sd}`], 22 * S, C.leather, C.leatherLine);
+    seg2(P[`knee_${sd}`], P[`foot_${sd}`], 14 * S, C.sock, "#bdb39c");
+    const kn = P[`knee_${sd}`], ft = P[`foot_${sd}`];
+    const k2 = at(kn.x + (ft.x - kn.x) * 0.14, kn.y + (ft.y - kn.y) * 0.14), k3 = at(kn.x + (ft.x - kn.x) * 0.24, kn.y + (ft.y - kn.y) * 0.24);
+    seg2(kn, k2, 13 * S, C.skin, C.skinLine); seg(k2, k3, 14 * S, C.sockBand);
+    seg2(P[`foot_${sd}`], P[`toe_${sd}`], 13 * S, C.shoe, "#1e130a");
+  }
+  // torso: white Trachten shirt over the Lederhosen, H-shaped suspenders
+  const tx = -torsoW / 2, waist = torsoH * 0.66;
+  ctx.fillStyle = C.shirt; roundRect(tx, 0, torsoW, torsoH, 14 * S); ctx.fill(); ctx.strokeStyle = C.shirtLine; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = C.leather; roundRect(tx, waist, torsoW, torsoH - waist, [0, 0, 14 * S, 14 * S]); ctx.fill();
+  ctx.strokeStyle = C.leatherLine; ctx.stroke();
+  ctx.strokeStyle = "#d8c28a"; ctx.setLineDash([3, 3]); ctx.lineWidth = 1.2;          // stitching + front flap
+  ctx.strokeRect(-torsoW * 0.22, waist + 5 * S, torsoW * 0.44, torsoH - waist - 10 * S); ctx.setLineDash([]);
+  for (const sx of [-1, 1]) { ctx.fillStyle = C.strap; ctx.fillRect(sx * torsoW * 0.3 - 5 * S, 0, 10 * S, waist + 2); }
+  ctx.fillStyle = "#c8102e"; ctx.beginPath(); ctx.moveTo(-9 * S, 0); ctx.lineTo(0, 10 * S); ctx.lineTo(9 * S, 0); ctx.fill();   // collar kerchief
+  // the UNO Q's LED matrix is the embroidered chest piece (Brustlatz) between the straps
+  drawMatrix(0, waist * 0.52, 3.9 * S, now);
+  // arms: shirt sleeves, rolled cuffs, hands
+  for (const sd of ["r", "l"]) {
+    seg2(P[`shoulder_${sd}`], P[`elbow_${sd}`], 16 * S, C.shirt, C.shirtLine);
+    seg2(P[`elbow_${sd}`], P[`hand_${sd}`], 14 * S, C.shirt, C.shirtLine);
+    dot2(P[`hand_${sd}`], 8 * S, C.skin, C.skinLine);
+  }
+  // neck + head + hat
+  seg(at(0, 2), at(P.head.x, P.head.y + headR * 0.8), 13 * S, C.skin);
+  ctx.restore();
+  const hc = world(P.head);
+  drawHead(hc, headR, deg(cur.head), lean);
 
   // speech bubble for show_text
   if (speech && Date.now() < speechUntil) {
     ctx.font = `600 ${Math.round(18 * S)}px system-ui`; const tw = ctx.measureText(speech).width;
-    const bx = headC.x + headR + 14 * S, by = headC.y - headR - 22 * S;
+    const bx = hc.x + headR + 14 * S, by = hc.y - headR - 40 * S;
     ctx.fillStyle = "#fff"; roundRect(bx, by, tw + 24 * S, 34 * S, 12 * S); ctx.fill();
     ctx.beginPath(); ctx.moveTo(bx + 10 * S, by + 34 * S); ctx.lineTo(bx - 4 * S, by + 46 * S); ctx.lineTo(bx + 24 * S, by + 34 * S); ctx.fill();
     ctx.fillStyle = "#111"; ctx.fillText(speech, bx + 12 * S, by + 23 * S);
@@ -442,28 +591,30 @@ function draw(now) {
 
 function line(a, b) { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
 function seg(a, b, w, color) { ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = w; ctx.lineCap = "round"; line(a, b); ctx.restore(); }
+function seg2(a, b, w, fill, edge) { seg(a, b, w + 3, edge); seg(a, b, w, fill); }
 function dot(p, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill(); }
+function dot2(p, r, fill, edge) { dot(p, r + 1.5, edge); dot(p, r, fill); }
 function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
 function drawHand(pts) {
   const bones = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
-  ctx.save(); ctx.strokeStyle = "rgba(242,181,68,.8)"; ctx.lineWidth = 2;
+  ctx.save(); ctx.strokeStyle = "rgba(242,181,68,.85)"; ctx.lineWidth = 2;
   for (const [a, b] of bones) line(pts[a], pts[b]);
   for (const t of TIPS) dot(pts[t], 5, "#f2b544");
   ctx.restore();
 }
 
+// Chris's face: drop a square photo named chris.png (cropped to the face) next to this file.
 const chrisImg = new Image(); let chrisOk = false;
-chrisImg.onload = () => chrisOk = true; chrisImg.src = "chris.png";      // optional: drop a photo next to this file
-function drawHead(c, r, yaw) {
+chrisImg.onload = () => chrisOk = true; chrisImg.src = "chris.png";
+function drawHead(c, r, yaw, lean) {
   const squash = 1 - 0.12 * Math.abs(Math.sin(yaw)), shift = Math.sin(yaw) * r * 0.55;
-  ctx.save(); ctx.translate(c.x, c.y);
-  ctx.fillStyle = "#f1c9a5"; ctx.beginPath(); ctx.ellipse(0, 0, r * squash, r, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(lean);
+  ctx.fillStyle = C.skinLine; ctx.beginPath(); ctx.ellipse(0, 0, r * squash + 1.5, r + 1.5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = C.skin; ctx.beginPath(); ctx.ellipse(0, 0, r * squash, r, 0, 0, Math.PI * 2); ctx.fill();
   if (chrisOk) {
     ctx.save(); ctx.beginPath(); ctx.ellipse(0, 0, r * squash, r, 0, 0, Math.PI * 2); ctx.clip();
     ctx.drawImage(chrisImg, -r * squash + shift * 0.5, -r, 2 * r * squash, 2 * r); ctx.restore();
   } else {
-    ctx.fillStyle = "#6b4a2e";                                     // hair
-    ctx.beginPath(); ctx.ellipse(0, -r * 0.55, r * squash * 0.98, r * 0.5, 0, Math.PI, Math.PI * 2); ctx.fill();
     const ex = r * 0.34;                                           // eyes, nose, mouth follow the yaw
     for (const s of [-1, 1]) dot({ x: shift + s * ex * squash, y: -r * 0.08 }, r * 0.09, "#222");
     ctx.strokeStyle = "#a0603a"; ctx.lineWidth = 2;
@@ -474,6 +625,15 @@ function drawHead(c, r, yaw) {
     else { ctx.moveTo(shift - r * 0.28, r * 0.42); ctx.quadraticCurveTo(shift, r * 0.42 + mood * r * 0.22, shift + r * 0.28, r * 0.42); }
     ctx.strokeStyle = "#7a2e2e"; ctx.lineWidth = 3; ctx.stroke();
   }
+  // green felt Tyrolean hat with a cord band and a feather
+  const hs = shift * 0.4;
+  ctx.fillStyle = "#2e4a2b"; ctx.beginPath(); ctx.ellipse(hs, -r * 0.72, r * 1.08, r * 0.2, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = C.hat; ctx.beginPath();
+  ctx.moveTo(hs - r * 0.62, -r * 0.74); ctx.quadraticCurveTo(hs - r * 0.6, -r * 1.55, hs, -r * 1.6);
+  ctx.quadraticCurveTo(hs + r * 0.6, -r * 1.55, hs + r * 0.62, -r * 0.74); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#a8322a"; ctx.lineWidth = r * 0.12; ctx.beginPath(); ctx.moveTo(hs - r * 0.62, -r * 0.86); ctx.lineTo(hs + r * 0.62, -r * 0.86); ctx.stroke();
+  ctx.strokeStyle = "#e9e1c8"; ctx.lineWidth = r * 0.07; ctx.beginPath();
+  ctx.moveTo(hs + r * 0.45, -r * 0.9); ctx.quadraticCurveTo(hs + r * 0.95, -r * 1.4, hs + r * 0.75, -r * 1.85); ctx.stroke();
   ctx.restore();
 }
 

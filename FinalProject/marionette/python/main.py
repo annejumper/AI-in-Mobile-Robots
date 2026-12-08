@@ -75,9 +75,12 @@ def set_state(name, detail=""):
 # Joint angles in degrees. Arms: 0 hanging down, 180 straight up.
 # Legs: 0 hanging, 90 kicked straight out. Head: yaw, -90 left, +90 right.
 REST = {"head": 0, "left_arm": 10, "right_arm": 10, "left_leg": 0, "right_leg": 0,
-        "tilt": 0, "lift": 0}
+        "tilt": 0, "lift": 0, "lean": 0, "left_elbow": 15, "right_elbow": 15,
+        "left_knee": 0, "right_knee": 0, "left_foot": 0, "right_foot": 0}
 LIMITS = {"head": (-90, 90), "left_arm": (0, 180), "right_arm": (0, 180),
-          "left_leg": (0, 90), "right_leg": (0, 90), "tilt": (-30, 60), "lift": (0, 40)}
+          "left_leg": (0, 90), "right_leg": (0, 90), "tilt": (-30, 60), "lift": (0, 40),
+          "lean": (-25, 25), "left_elbow": (0, 140), "right_elbow": (0, 140),
+          "left_knee": (0, 120), "right_knee": (0, 120), "left_foot": (0, 45), "right_foot": (0, 45)}
 pose = dict(REST)
 face = "idle"
 last_live = 0.0
@@ -503,6 +506,9 @@ def run_step(i, n, step):
 
 def handle_command(command):
     stop_event.clear()
+    if time.time() - last_live > 1.0:     # nobody is puppeteering: start from rest, not a stale hand pose
+        with state_lock:
+            pose.update(REST)
     with state_lock:
         state["last_command"] = command
     set_state("thinking", f"planning {command!r}")
