@@ -1,0 +1,569 @@
+"""Chris the Marionette: an LLM on the UNO Q that takes commands over MQTT.
+
+  MQTT  ME193/q/anne/cmd  ->  queue  ->  LLM plan (planner.py)  ->  skills  ->  replies
+                                                                    |
+                         LED matrix face/text (sketch, over the Bridge)
+                         virtual marionette (web page, over MQTT)
+
+Topics (BASE = ME193/q/anne):
+  BASE/cmd          in   plain-English commands; "/status", "/stop", "/model small|big"
+  BASE/status       out  JSON heartbeat every 10 s and on request (send "/status"
+                         to BASE/cmd or any non-JSON message to BASE/status)
+  BASE/reply        out  default topic for answers ("reply" in a plan)
+  BASE/puppet       out  pose keyframes for the virtual marionette
+  BASE/puppet/live  in   live pose from the webcam page (so "what's your yaw" is true)
+  BASE/llm          out  the model's tokens and top-5 guesses as it writes the plan
+  BASE/log          out  one line per thing that happened
+"""
+import json
+import os
+import queue
+import re
+import socket
+import subprocess
+import threading
+import time
+import urllib.request
+
+import paho.mqtt.client as mqtt
+from arduino.app_utils import App, Bridge
+
+import planner
+
+NAME = "anne"
+BASE = f"ME193/q/{NAME}"
+T_CMD, T_STATUS, T_REPLY = f"{BASE}/cmd", f"{BASE}/status", f"{BASE}/reply"
+T_PUPPET, T_LIVE, T_LLM, T_LOG = f"{BASE}/puppet", f"{BASE}/puppet/live", f"{BASE}/llm", f"{BASE}/log"
+
+APP_DIR = "/app"
+MODELS = {
+    "small": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+    "big": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+    "llama": "llama-3.2-1b-instruct-q4_k_m.gguf",
+}
+MODEL_FILE = os.path.join(APP_DIR, "model.txt")   # remembers the choice across restarts
+
+FACE_IDS = {"happy": 0, "sad": 1, "surprised": 2, "thinking": 3, "sleepy": 4,
+            "love": 5, "angry": 6, "idle": 7}
+
+START = time.time()
+state_lock = threading.Lock()
+state = {
+    "state": "starting",          # starting / warming up / idle / thinking / doing
+    "detail": "",
+    "last_command": "",
+    "last_plan": None,
+    "last_result": "",
+    "commands_done": 0,
+    "model": "",
+    "llm_ready": False,
+    "mqtt_route": "",
+}
+cmd_queue = queue.Queue(maxsize=5)
+stop_event = threading.Event()     # "/stop": abandon the rest of the current plan
+
+
+def set_state(name, detail=""):
+    with state_lock:
+        state["state"], state["detail"] = name, detail
+    print(f"[state] {name} {detail}", flush=True)
+    if mqtt_connected.is_set():
+        publish_status()
+
+
+# ---------------------------------------------------------------- puppet ----
+# Joint angles in degrees. Arms: 0 hanging down, 180 straight up.
+# Legs: 0 hanging, 90 kicked straight out. Head: yaw, -90 left, +90 right.
+REST = {"head": 0, "left_arm": 10, "right_arm": 10, "left_leg": 0, "right_leg": 0,
+        "tilt": 0, "lift": 0}
+LIMITS = {"head": (-90, 90), "left_arm": (0, 180), "right_arm": (0, 180),
+          "left_leg": (0, 90), "right_leg": (0, 90), "tilt": (-30, 60), "lift": (0, 40)}
+pose = dict(REST)
+face = "idle"
+last_live = 0.0
+
+
+def k(ms, **joints):
+    return (ms, joints)
+
+
+GESTURES = {
+    "wave_right": [k(300, right_arm=150), k(250, right_arm=110), k(250, right_arm=160),
+                   k(250, right_arm=110), k(250, right_arm=160), k(350, right_arm=10)],
+    "wave_left": [k(300, left_arm=150), k(250, left_arm=110), k(250, left_arm=160),
+                  k(250, left_arm=110), k(250, left_arm=160), k(350, left_arm=10)],
+    "wave_both": [k(300, left_arm=150, right_arm=150), k(250, left_arm=110, right_arm=110),
+                  k(250, left_arm=160, right_arm=160), k(250, left_arm=110, right_arm=110),
+                  k(350, left_arm=10, right_arm=10)],
+    "nod": [k(250, tilt=20), k(250, tilt=0), k(250, tilt=20), k(250, tilt=0)],
+    "shake_head": [k(250, head=-40), k(250, head=40), k(250, head=-40), k(250, head=40), k(250, head=0)],
+    "bow": [k(500, tilt=55, left_arm=30, right_arm=30), k(700, tilt=55), k(500, tilt=0, left_arm=10, right_arm=10)],
+    "jump": [k(200, lift=0, left_leg=20, right_leg=20), k(250, lift=35, left_arm=170, right_arm=170, left_leg=0, right_leg=0),
+             k(300, lift=0, left_arm=10, right_arm=10)],
+    "kick_right": [k(250, right_leg=85), k(300, right_leg=0)],
+    "kick_left": [k(250, left_leg=85), k(300, left_leg=0)],
+    "clap": [k(200, left_arm=90, right_arm=90), k(150, left_arm=70, right_arm=70),
+             k(150, left_arm=90, right_arm=90), k(150, left_arm=70, right_arm=70), k(300, left_arm=10, right_arm=10)],
+    "shrug": [k(300, left_arm=60, right_arm=60, head=-15), k(500, head=15), k(300, left_arm=10, right_arm=10, head=0)],
+    "dance": [k(250, left_arm=160, right_arm=40, head=-30, left_leg=30), k(250, left_arm=40, right_arm=160, head=30, right_leg=30, left_leg=0),
+              k(250, left_arm=160, right_arm=40, head=-30, left_leg=30, right_leg=0), k(250, left_arm=40, right_arm=160, head=30, right_leg=30, left_leg=0),
+              k(250, lift=20, left_arm=170, right_arm=170, left_leg=0, right_leg=0), k(300, **REST)],
+    "reset": [k(400, **REST)],
+}
+PART_JOINTS = {"left_arm": ["left_arm"], "right_arm": ["right_arm"], "both_arms": ["left_arm", "right_arm"],
+               "left_leg": ["left_leg"], "right_leg": ["right_leg"]}
+ARM_POS = {"up": 170, "middle": 90, "down": 10}
+LEG_POS = {"up": 85, "middle": 45, "down": 0}
+
+
+def clamp(joint, value):
+    lo, hi = LIMITS[joint]
+    return max(lo, min(hi, float(value)))
+
+
+def move(ms, joints, src="llm"):
+    """Send one keyframe to the virtual puppet and wait for it to finish."""
+    with state_lock:
+        for j, v in joints.items():
+            pose[j] = clamp(j, v)
+        msg = {"t": "pose", "joints": dict(pose), "ms": ms, "face": face, "src": src}
+    publish(T_PUPPET, msg)
+    sleep_interruptible(ms / 1000)
+
+
+def set_face(name):
+    global face
+    face = name
+    publish(T_PUPPET, {"t": "face", "face": name, "src": "llm"})
+    bridge_call("set_face", FACE_IDS.get(name, 7))
+
+
+def sleep_interruptible(seconds):
+    end = time.time() + seconds
+    while time.time() < end and not stop_event.is_set():
+        time.sleep(0.05)
+
+
+# ---------------------------------------------------------------- bridge ----
+bridge_lock = threading.Lock()
+bridge_ok = True
+
+
+def bridge_call(name, *args):
+    global bridge_ok
+    try:
+        with bridge_lock:
+            result = Bridge.call(name, *args)
+        bridge_ok = True
+        return result
+    except Exception as exc:  # the MCU link can drop; keep going without the matrix
+        bridge_ok = False
+        print(f"Bridge call {name} failed: {exc}", flush=True)
+        return None
+
+
+def matrix_text(text):
+    # The matrix font is ASCII only: emoji and accents would draw as junk.
+    text = text.strip()[:120].encode("ascii", "replace").decode() or "?"
+    if bridge_call("show_text", text) is None and not bridge_ok:
+        return False
+    publish(T_PUPPET, {"t": "text", "text": text, "src": "llm"})
+    deadline = time.time() + 4 + 0.6 * len(text)   # ~6 columns per char at 70 ms
+    time.sleep(0.3)
+    while time.time() < deadline and not stop_event.is_set():
+        busy = bridge_call("busy")
+        if busy is None or int(busy) == 0:
+            break
+        time.sleep(0.2)
+    return bridge_ok
+
+
+# ------------------------------------------------------------------ info ----
+def cpu_temperature():
+    temps = []
+    base = "/sys/class/thermal"
+    try:
+        for zone in os.listdir(base):
+            try:
+                with open(f"{base}/{zone}/temp") as f:
+                    temps.append(int(f.read().strip()) / 1000)
+            except (OSError, ValueError):
+                pass
+    except OSError:
+        pass
+    return round(max(temps), 1) if temps else None
+
+
+def status_dict():
+    with state_lock:
+        s = dict(state)
+        s["pose"] = {j: round(v) for j, v in pose.items()}
+        s["face"] = face
+    s.update({
+        "running": True,
+        "name": "Chris the Marionette",
+        "uptime_s": round(time.time() - START),
+        "queued": cmd_queue.qsize(),
+        "matrix_ok": bridge_ok,
+        "cpu_temp_c": cpu_temperature(),
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+    })
+    return s
+
+
+def info_value(what):
+    with state_lock:
+        p = {j: round(v) for j, v in pose.items()}
+    if what == "yaw":
+        return f"yaw {p['head']} deg"
+    if what == "pose":
+        return json.dumps(p)
+    if what == "temperature":
+        t = cpu_temperature()
+        return f"CPU {t} C" if t is not None else "temperature unavailable"
+    if what == "time":
+        return time.strftime("%H:%M:%S")
+    if what == "uptime":
+        return f"up {round(time.time() - START)} s"
+    if what == "status":
+        s = status_dict()
+        return f"{s['state']} {s['detail']}".strip()
+    if what == "skills":
+        return ("show_text, gesture (" + ", ".join(planner.GESTURES) + "), turn_head, move_part, face, "
+                "wait, send_mqtt, report")
+    return "unknown"
+
+
+# ------------------------------------------------------------------ mqtt ----
+client = None
+mqtt_connected = threading.Event()
+
+
+def publish(topic, payload, retain=False):
+    if client is None:
+        return
+    if not isinstance(payload, str):
+        payload = json.dumps(payload)
+    client.publish(topic, payload, qos=0, retain=retain)
+
+
+def log(line):
+    print(line, flush=True)
+    publish(T_LOG, f"{time.strftime('%H:%M:%S')} {line}")
+
+
+def resolve_topic(topic):
+    topic = (topic or "").strip().strip("/")
+    if not topic or topic.lower() == "reply" or "#" in topic or "+" in topic:
+        return T_REPLY
+    return topic
+
+
+def on_connect(c, userdata, flags, reason_code, properties):
+    log(f"MQTT connected via {state['mqtt_route']} ({reason_code})")
+    c.subscribe([(T_CMD, 0), (T_STATUS, 0), (T_LIVE, 0)])
+    mqtt_connected.set()
+    publish_status()
+
+
+def on_disconnect(c, userdata, flags, reason_code, properties):
+    mqtt_connected.clear()
+    print(f"MQTT disconnected ({reason_code})", flush=True)
+
+
+def on_message(c, userdata, msg):
+    text = msg.payload.decode("utf-8", "replace").strip()
+    if msg.topic == T_LIVE:
+        handle_live(text)
+        return
+    if msg.topic == T_STATUS:
+        if not text.startswith("{"):        # a request, not our own heartbeat
+            publish_status()
+        return
+    if not text:
+        return
+    low = text.lower()
+    if low in ("/status", "status", "status?"):
+        publish_status()
+        return
+    if low in ("/stop", "stop", "freeze"):
+        stop_event.set()
+        drained = 0
+        while not cmd_queue.empty():
+            cmd_queue.get_nowait()
+            drained += 1
+        log(f"STOP: abandoned current plan, cleared {drained} queued commands")
+        publish(T_REPLY, "Stopped.")
+        return
+    if low.startswith("/model"):
+        want = low.split()[-1]
+        if want in MODELS:
+            threading.Thread(target=start_llm, args=(want,), daemon=True).start()
+        else:
+            publish(T_REPLY, f"Models: {', '.join(MODELS)} (now {state['model']})")
+        return
+    try:
+        cmd_queue.put_nowait(text)
+        log(f"queued: {text!r} ({cmd_queue.qsize()} waiting)")
+    except queue.Full:
+        publish(T_REPLY, "I'm busy and my queue is full (5). Try again in a moment.")
+        log(f"queue full, dropped {text!r}")
+
+
+def handle_live(text):
+    """Pose from the webcam page; only taken when the LLM isn't moving the doll."""
+    global last_live
+    if state["state"] == "doing":
+        return
+    try:
+        msg = json.loads(text)
+        with state_lock:
+            for j, v in msg.get("joints", {}).items():
+                if j in LIMITS:
+                    pose[j] = clamp(j, v)
+        last_live = time.time()
+    except (ValueError, TypeError, AttributeError):
+        pass
+
+
+def publish_status():
+    publish(T_STATUS, status_dict(), retain=True)
+
+
+def mqtt_routes():
+    """Where to reach the broker, best first.
+
+    At school the board is on Wi-Fi and talks to test.mosquitto.org directly
+    (websockets on 8080, as the assignment says, or plain MQTT on 1883). With no
+    Wi-Fi, the laptop relays over USB: see tools/README.md.
+    """
+    routes = [("test.mosquitto.org", 8080, "websockets"), ("test.mosquitto.org", 1883, "tcp")]
+    try:
+        with open("/proc/net/route") as f:
+            for line in f.readlines()[1:]:
+                parts = line.split()
+                if parts[1] == "00000000":
+                    gw = socket.inet_ntoa(int(parts[2], 16).to_bytes(4, "little"))
+                    routes.append((gw, 18830, "tcp"))
+                    break
+    except OSError:
+        pass
+    return routes
+
+
+def mqtt_thread():
+    global client
+    while True:
+        for host, port, transport in mqtt_routes():
+            try:
+                socket.create_connection((host, port), timeout=4).close()
+            except OSError:
+                continue
+            c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
+                            client_id=f"chris-marionette-{os.getpid()}-{int(time.time())}",
+                            transport=transport)
+            if transport == "websockets":
+                c.ws_set_options(path="/")
+            c.on_connect, c.on_disconnect, c.on_message = on_connect, on_disconnect, on_message
+            state["mqtt_route"] = f"{transport}://{host}:{port}"
+            try:
+                c.connect(host, port, keepalive=30)
+            except Exception as exc:
+                print(f"MQTT connect to {host}:{port} failed: {exc}", flush=True)
+                continue
+            client = c
+            c.loop_start()
+            # Stay on this route while it works (paho reconnects by itself);
+            # give up on it after 60 s without a connection.
+            last_ok = time.time()
+            while time.time() - last_ok < 60:
+                time.sleep(2)
+                if mqtt_connected.is_set():
+                    last_ok = time.time()
+            c.loop_stop()
+            try:
+                c.disconnect()
+            except Exception:
+                pass
+            client = None
+        print("no MQTT broker reachable, retrying", flush=True)
+        time.sleep(5)
+
+
+def heartbeat_thread():
+    while True:
+        time.sleep(10)
+        if mqtt_connected.is_set():
+            publish_status()
+
+
+# ------------------------------------------------------------------- llm ----
+llm_proc = None
+llm_lock = threading.Lock()
+
+
+def start_llm(which=None):
+    """(Re)start llama-server with the chosen model and warm up its prompt cache."""
+    global llm_proc
+    with llm_lock:
+        if which is None:
+            try:
+                which = open(MODEL_FILE).read().strip()
+            except OSError:
+                which = "big"
+            if which not in MODELS:
+                which = "big"
+        with state_lock:
+            state["llm_ready"] = False
+            state["model"] = MODELS[which]
+        if llm_proc and llm_proc.poll() is None:
+            llm_proc.terminate()
+            llm_proc.wait(timeout=10)
+        try:
+            with open(MODEL_FILE, "w") as f:
+                f.write(which)
+        except OSError:
+            pass
+        set_state("warming up", f"loading {MODELS[which]}")
+        env = dict(os.environ, LD_LIBRARY_PATH=f"{APP_DIR}/bin")
+        llm_proc = subprocess.Popen(
+            [f"{APP_DIR}/bin/llama-server", "-m", f"{APP_DIR}/models/{MODELS[which]}",
+             "--host", "127.0.0.1", "--port", "8081", "-t", "4", "-c", "2048", "-np", "1",
+             "--no-webui"],
+            env=env, stdout=open("/tmp/llama.log", "w"), stderr=subprocess.STDOUT)
+        for _ in range(180):
+            if planner.server_ready():
+                break
+            if llm_proc.poll() is not None:
+                set_state("error", "llama-server exited, see /tmp/llama.log")
+                return
+            time.sleep(1)
+        set_state("warming up", "reading the system prompt once (cached after)")
+        bridge_call("set_face", FACE_IDS["thinking"])
+        try:
+            t0 = time.time()
+            planner.plan("reset", max_tokens=30)
+            log(f"LLM ready: {MODELS[which]} (warm-up {time.time() - t0:.0f} s)")
+        except Exception as exc:
+            log(f"LLM warm-up failed: {exc}")
+        with state_lock:
+            state["llm_ready"] = True
+        bridge_call("set_face", FACE_IDS["idle"])
+        set_state("idle")
+        publish_status()
+
+
+# ---------------------------------------------------------------- skills ----
+def run_step(i, n, step):
+    skill = step.get("skill")
+    set_state("doing", f"step {i}/{n}: {skill} {json.dumps({a: b for a, b in step.items() if a != 'skill'})}")
+    if skill == "show_text":
+        ok = matrix_text(str(step.get("text", "")))
+        return f"showed {step.get('text')!r}" + ("" if ok else " (matrix not answering)")
+    if skill == "gesture":
+        name = step.get("name")
+        for ms, joints in GESTURES.get(name, []):
+            if stop_event.is_set():
+                break
+            move(ms, joints)
+        return f"did {name}"
+    if skill == "turn_head":
+        move(500, {"head": step.get("angle", 0)})
+        return f"head at {round(pose['head'])} deg"
+    if skill == "move_part":
+        part, pos = step.get("part"), step.get("position")
+        table = ARM_POS if "arm" in part else LEG_POS
+        move(500, {j: table[pos] for j in PART_JOINTS.get(part, [])})
+        return f"{part} {pos}"
+    if skill == "face":
+        set_face(step.get("name", "happy"))
+        return f"face {step.get('name')}"
+    if skill == "wait":
+        sleep_interruptible(min(10, max(0, int(step.get("seconds", 1)))))
+        return f"waited {step.get('seconds')} s"
+    if skill == "send_mqtt":
+        topic = resolve_topic(step.get("topic"))
+        publish(topic, str(step.get("message", "")))
+        return f"sent {step.get('message')!r} on {topic}"
+    if skill == "report":
+        topic = resolve_topic(step.get("topic"))
+        value = info_value(step.get("what"))
+        publish(topic, value)
+        return f"reported {value!r} on {topic}"
+    if skill == "refuse":
+        reason = step.get("reason") or "I can't do that."
+        set_face("sad")
+        for ms, joints in GESTURES["shrug"]:
+            move(ms, joints)
+        publish(T_REPLY, f"Sorry, I can't do that: {reason}")
+        matrix_text("?")
+        return f"refused: {reason}"
+    return f"skipped unknown skill {skill!r}"
+
+
+def handle_command(command):
+    stop_event.clear()
+    with state_lock:
+        state["last_command"] = command
+    set_state("thinking", f"planning {command!r}")
+    set_face("thinking")
+    publish(T_LLM, {"t": "start", "cmd": command, "model": state["model"]})
+
+    def on_token(piece, top):
+        publish(T_LLM, {"t": "tok", "tok": piece, "top": top})
+
+    try:
+        plan, info = planner.plan(command, on_token=on_token)
+    except Exception as exc:
+        plan, info = None, {"error": str(exc)}
+        if llm_proc is None or llm_proc.poll() is not None:   # the model crashed: bring it back
+            log(f"LLM not running ({exc}); restarting it")
+            threading.Thread(target=start_llm, daemon=True).start()
+    steps, notes = planner.guardrails(command, plan)
+    publish(T_LLM, {"t": "end", "plan": plan, "steps": steps, "notes": notes, "info": info})
+    log(f"plan for {command!r}: {json.dumps(steps)} ({info.get('seconds')} s) {'; '.join(notes)}")
+    with state_lock:
+        state["last_plan"] = steps
+    if not steps:
+        steps = [{"skill": "refuse", "reason": "I didn't understand that command."}]
+    results = []
+    for i, step in enumerate(steps, 1):
+        if stop_event.is_set():
+            results.append("stopped")
+            break
+        try:
+            results.append(run_step(i, len(steps), step))
+        except Exception as exc:
+            results.append(f"step {i} failed: {exc}")
+    if steps[0].get("skill") != "refuse":
+        set_face("happy")
+    summary = "; ".join(results)
+    with state_lock:
+        state["last_result"] = summary
+        state["commands_done"] += 1
+    log(f"done {command!r}: {summary}")
+    set_state("idle")
+    publish_status()
+    time.sleep(1.5)
+    if state["state"] == "idle":
+        set_face("idle")
+
+
+def worker_thread():
+    while True:
+        command = cmd_queue.get()
+        while not state["llm_ready"]:
+            time.sleep(0.5)
+        try:
+            handle_command(command)
+        except Exception as exc:
+            log(f"command {command!r} crashed: {exc}")
+            set_state("idle")
+
+
+threading.Thread(target=mqtt_thread, daemon=True).start()
+threading.Thread(target=heartbeat_thread, daemon=True).start()
+threading.Thread(target=start_llm, daemon=True).start()
+threading.Thread(target=worker_thread, daemon=True).start()
+
+App.run()

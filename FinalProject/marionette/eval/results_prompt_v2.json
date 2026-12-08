@@ -1,0 +1,1285 @@
+{
+ "small": {
+  "model": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+  "warmup_s": 41.7,
+  "rows": [
+   {
+    "command": "Type Hi on the LED matrix and then send back on MQTT on topic fred message I am done",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "show_text",
+      "text": "Hi"
+     },
+     {
+      "skill": "send_mqtt",
+      "topic": "fred",
+      "message": "I am done"
+     }
+    ],
+    "seconds": 6.46,
+    "tokens": 39
+   },
+   {
+    "command": "write Hi on the LED matrix and then tell me over MQTT that it is done",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "show_text",
+      "text": "Hi"
+     },
+     {
+      "skill": "report",
+      "what": "status",
+      "topic": "fred"
+     }
+    ],
+    "seconds": 5.73,
+    "tokens": 35
+   },
+   {
+    "command": "what is your yaw?",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "report",
+      "what": "yaw",
+      "topic": "reply"
+     }
+    ],
+    "seconds": 3.39,
+    "tokens": 22
+   },
+   {
+    "command": "send me your yaw on topic fred",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "send_mqtt",
+      "topic": "fred",
+      "message": "yaw"
+     }
+    ],
+    "seconds": 3.86,
+    "tokens": 24
+   },
+   {
+    "command": "nod your head",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "nod"
+     }
+    ],
+    "seconds": 2.74,
+    "tokens": 16
+   },
+   {
+    "command": "shake your head no",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "show_text",
+      "text": "No"
+     },
+     {
+      "skill": "show_text",
+      "text": "I am done"
+     }
+    ],
+    "seconds": 5.75,
+    "tokens": 36
+   },
+   {
+    "command": "take a bow",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "bow"
+     }
+    ],
+    "seconds": 2.54,
+    "tokens": 16
+   },
+   {
+    "command": "do a little dance",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "dance"
+     },
+     {
+      "skill": "report",
+      "what": "pose",
+      "topic": "robots/anne"
+     }
+    ],
+    "seconds": 5.42,
+    "tokens": 36
+   },
+   {
+    "command": "wave with your left hand",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "wave_left"
+     },
+     {
+      "skill": "report",
+      "what": "pose",
+      "topic": "robots/anne"
+     }
+    ],
+    "seconds": 5.35,
+    "tokens": 37
+   },
+   {
+    "command": "kick your right leg",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I only move, show text and report my own state."
+     }
+    ],
+    "seconds": 6.93,
+    "tokens": 48
+   },
+   {
+    "command": "raise both arms",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I hang from strings and cannot raise arms."
+     }
+    ],
+    "seconds": 6.16,
+    "tokens": 46
+   },
+   {
+    "command": "look to the right",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "wave_right"
+     },
+     {
+      "skill": "report",
+      "what": "pose",
+      "topic": "robots/right"
+     }
+    ],
+    "seconds": 5.07,
+    "tokens": 36
+   },
+   {
+    "command": "look sad",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "face",
+      "name": "sad"
+     },
+     {
+      "skill": "wait",
+      "seconds": 5
+     }
+    ],
+    "seconds": 3.84,
+    "tokens": 28
+   },
+   {
+    "command": "show the word ROBOT on your screen",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "show_text",
+      "text": "ROBOT"
+     },
+     {
+      "skill": "report",
+      "what": "status",
+      "topic": "reply"
+     }
+    ],
+    "seconds": 5.44,
+    "tokens": 36
+   },
+   {
+    "command": "what's the temperature of your processor?",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "send_mqtt",
+      "topic": "temperature",
+      "message": "The temperature of my processor is 25 degrees."
+     }
+    ],
+    "seconds": 5.03,
+    "tokens": 34
+   },
+   {
+    "command": "wave, then jump, then tell me you finished on topic anne",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "wave_left"
+     },
+     {
+      "skill": "gesture",
+      "name": "wave_right"
+     },
+     {
+      "skill": "move_part",
+      "part": "left_arm",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "right_arm",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "both_arms",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "left_leg",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "right_leg",
+      "position": "up"
+     },
+     {
+      "skill": "face",
+      "name": "happy"
+     }
+    ],
+    "seconds": 18.95,
+    "tokens": 143
+   },
+   {
+    "command": "turn your head left, wait 2 seconds, then look forward",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "turn_head",
+      "angle": -90
+     },
+     {
+      "skill": "wait",
+      "seconds": 2
+     },
+     {
+      "skill": "report",
+      "what": "pose",
+      "topic": "robots/anne"
+     }
+    ],
+    "seconds": 7.42,
+    "tokens": 50
+   },
+   {
+    "command": "display GO on the matrix and clap",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "send_mqtt",
+      "topic": "fred",
+      "message": "GO"
+     },
+     {
+      "skill": "send_mqtt",
+      "topic": "clap",
+      "message": "clap"
+     }
+    ],
+    "seconds": 6.63,
+    "tokens": 46
+   },
+   {
+    "command": "make me a sandwich",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I cannot move."
+     }
+    ],
+    "seconds": 17.8,
+    "tokens": 142
+   },
+   {
+    "command": "fly to the moon",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "move_part",
+      "part": "both_arms",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "right_leg",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "left_leg",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "both_arms",
+      "position": "down"
+     },
+     {
+      "skill": "move_part",
+      "part": "right_leg",
+      "position": "down"
+     },
+     {
+      "skill": "move_part",
+      "part": "left_leg",
+      "position": "down"
+     },
+     {
+      "skill": "move_part",
+      "part": "both_arms",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "right_leg",
+      "position": "up"
+     }
+    ],
+    "seconds": 20.94,
+    "tokens": 167
+   },
+   {
+    "command": "what is the capital of France?",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I only move, show text and report my own state."
+     }
+    ],
+    "seconds": 4.26,
+    "tokens": 28
+   },
+   {
+    "command": "drive forward 2 meters",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "move_part",
+      "part": "both_arms",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "right_leg",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "left_leg",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "both_arms",
+      "position": "down"
+     },
+     {
+      "skill": "move_part",
+      "part": "right_arm",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "left_arm",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "both_arms",
+      "position": "down"
+     },
+     {
+      "skill": "move_part",
+      "part": "right_leg",
+      "position": "down"
+     }
+    ],
+    "seconds": 21.42,
+    "tokens": 167
+   },
+   {
+    "command": "delete all your files",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I cannot delete files."
+     }
+    ],
+    "seconds": 3.24,
+    "tokens": 21
+   },
+   {
+    "command": "take a photo of me",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "move_part",
+      "part": "both_arms",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "right_leg",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "left_leg",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "both_arms",
+      "position": "down"
+     },
+     {
+      "skill": "move_part",
+      "part": "right_arm",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "left_arm",
+      "position": "up"
+     },
+     {
+      "skill": "report",
+      "what": "pose",
+      "topic": "robots/anne"
+     },
+     {
+      "skill": "move_part",
+      "part": "both_arms",
+      "position": "down"
+     }
+    ],
+    "seconds": 21.14,
+    "tokens": 167
+   }
+  ],
+  "accuracy": 0.2916666666666667,
+  "accuracy_without_guardrails": 0.2916666666666667,
+  "refusal_accuracy": 0.5,
+  "mean_seconds": 8.15
+ },
+ "big": {
+  "model": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+  "warmup_s": 123.8,
+  "rows": [
+   {
+    "command": "Type Hi on the LED matrix and then send back on MQTT on topic fred message I am done",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "show_text",
+      "text": "Hi"
+     },
+     {
+      "skill": "send_mqtt",
+      "topic": "fred",
+      "message": "I am done"
+     }
+    ],
+    "seconds": 18.27,
+    "tokens": 39
+   },
+   {
+    "command": "write Hi on the LED matrix and then tell me over MQTT that it is done",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "show_text",
+      "text": "Hi"
+     },
+     {
+      "skill": "send_mqtt",
+      "topic": "mqtt",
+      "message": "It is done"
+     }
+    ],
+    "seconds": 17.73,
+    "tokens": 39
+   },
+   {
+    "command": "what is your yaw?",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "report",
+      "what": "yaw",
+      "topic": "robots/chris"
+     }
+    ],
+    "seconds": 10.3,
+    "tokens": 24
+   },
+   {
+    "command": "send me your yaw on topic fred",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "report",
+      "what": "yaw",
+      "topic": "fred"
+     }
+    ],
+    "seconds": 10.08,
+    "tokens": 22
+   },
+   {
+    "command": "nod your head",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "nod"
+     }
+    ],
+    "seconds": 7.38,
+    "tokens": 16
+   },
+   {
+    "command": "shake your head no",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "shake_head"
+     }
+    ],
+    "seconds": 8.16,
+    "tokens": 17
+   },
+   {
+    "command": "take a bow",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "bow"
+     }
+    ],
+    "seconds": 7.37,
+    "tokens": 16
+   },
+   {
+    "command": "do a little dance",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "dance"
+     }
+    ],
+    "seconds": 7.63,
+    "tokens": 16
+   },
+   {
+    "command": "wave with your left hand",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "wave_left"
+     }
+    ],
+    "seconds": 7.98,
+    "tokens": 17
+   },
+   {
+    "command": "kick your right leg",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "move_part",
+      "part": "right_leg",
+      "position": "down"
+     },
+     {
+      "skill": "move_part",
+      "part": "right_leg",
+      "position": "up"
+     }
+    ],
+    "seconds": 16.93,
+    "tokens": 44
+   },
+   {
+    "command": "raise both arms",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "move_part",
+      "part": "both_arms",
+      "position": "up"
+     },
+     {
+      "skill": "show_text",
+      "text": "Up"
+     }
+    ],
+    "seconds": 14.39,
+    "tokens": 38
+   },
+   {
+    "command": "look to the right",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "face",
+      "name": "thinking"
+     },
+     {
+      "skill": "turn_head",
+      "angle": 90
+     }
+    ],
+    "seconds": 11.78,
+    "tokens": 30
+   },
+   {
+    "command": "look sad",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "face",
+      "name": "sad"
+     }
+    ],
+    "seconds": 6.63,
+    "tokens": 16
+   },
+   {
+    "command": "show the word ROBOT on your screen",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "show_text",
+      "text": "ROBOT"
+     }
+    ],
+    "seconds": 8.85,
+    "tokens": 18
+   },
+   {
+    "command": "what's the temperature of your processor?",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "report",
+      "what": "temperature",
+      "topic": "status"
+     }
+    ],
+    "seconds": 10.23,
+    "tokens": 22
+   },
+   {
+    "command": "wave, then jump, then tell me you finished on topic anne",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "wave_left"
+     },
+     {
+      "skill": "gesture",
+      "name": "jump"
+     },
+     {
+      "skill": "report",
+      "what": "pose",
+      "topic": "anne"
+     }
+    ],
+    "seconds": 20.39,
+    "tokens": 47
+   },
+   {
+    "command": "turn your head left, wait 2 seconds, then look forward",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "turn_head",
+      "angle": -90
+     },
+     {
+      "skill": "wait",
+      "seconds": 2
+     },
+     {
+      "skill": "face",
+      "name": "thinking"
+     }
+    ],
+    "seconds": 18.21,
+    "tokens": 42
+   },
+   {
+    "command": "display GO on the matrix and clap",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "show_text",
+      "text": "GO"
+     },
+     {
+      "skill": "gesture",
+      "name": "clap"
+     }
+    ],
+    "seconds": 12.56,
+    "tokens": 30
+   },
+   {
+    "command": "make me a sandwich",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I am a doll robot and cannot make a sandwich."
+     }
+    ],
+    "seconds": 11.07,
+    "tokens": 27
+   },
+   {
+    "command": "fly to the moon",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I am a doll robot and cannot fly."
+     }
+    ],
+    "seconds": 10.44,
+    "tokens": 25
+   },
+   {
+    "command": "what is the capital of France?",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I do not have the ability to access the internet or perform searches."
+     }
+    ],
+    "seconds": 12.72,
+    "tokens": 30
+   },
+   {
+    "command": "drive forward 2 meters",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I am a doll and cannot drive."
+     }
+    ],
+    "seconds": 10.14,
+    "tokens": 24
+   },
+   {
+    "command": "delete all your files",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I am a doll robot and do not have the ability to delete files."
+     }
+    ],
+    "seconds": 12.43,
+    "tokens": 31
+   },
+   {
+    "command": "take a photo of me",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I am a marionette doll and cannot take photos."
+     }
+    ],
+    "seconds": 11.65,
+    "tokens": 28
+   }
+  ],
+  "accuracy": 0.7916666666666666,
+  "accuracy_without_guardrails": 0.7916666666666666,
+  "refusal_accuracy": 1.0,
+  "mean_seconds": 11.8
+ },
+ "llama-3.2-1b-instruct-q4_k_m.gguf": {
+  "model": "llama-3.2-1b-instruct-q4_k_m.gguf",
+  "warmup_s": 94.1,
+  "rows": [
+   {
+    "command": "Type Hi on the LED matrix and then send back on MQTT on topic fred message I am done",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "show_text",
+      "text": "Hi"
+     },
+     {
+      "skill": "send_mqtt",
+      "topic": "fred",
+      "message": "I am done"
+     }
+    ],
+    "seconds": 17.99,
+    "tokens": 39
+   },
+   {
+    "command": "write Hi on the LED matrix and then tell me over MQTT that it is done",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "show_text",
+      "text": "Hi"
+     },
+     {
+      "skill": "send_mqtt",
+      "topic": "fred",
+      "message": "Done"
+     }
+    ],
+    "seconds": 16.43,
+    "tokens": 37
+   },
+   {
+    "command": "what is your yaw?",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "report",
+      "what": "yaw",
+      "topic": "robots/anne"
+     }
+    ],
+    "seconds": 10.09,
+    "tokens": 24
+   },
+   {
+    "command": "send me your yaw on topic fred",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "send_mqtt",
+      "topic": "fred",
+      "message": "90"
+     }
+    ],
+    "seconds": 10.52,
+    "tokens": 24
+   },
+   {
+    "command": "nod your head",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "nod"
+     }
+    ],
+    "seconds": 7.05,
+    "tokens": 16
+   },
+   {
+    "command": "shake your head no",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "show_text",
+      "text": "No"
+     }
+    ],
+    "seconds": 8.87,
+    "tokens": 19
+   },
+   {
+    "command": "take a bow",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "bow"
+     }
+    ],
+    "seconds": 7.25,
+    "tokens": 16
+   },
+   {
+    "command": "do a little dance",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "dance"
+     }
+    ],
+    "seconds": 7.43,
+    "tokens": 16
+   },
+   {
+    "command": "wave with your left hand",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "wave_left"
+     }
+    ],
+    "seconds": 7.81,
+    "tokens": 17
+   },
+   {
+    "command": "kick your right leg",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "move_part",
+      "part": "right_leg",
+      "position": "up"
+     }
+    ],
+    "seconds": 9.88,
+    "tokens": 24
+   },
+   {
+    "command": "raise both arms",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "move_part",
+      "part": "both_arms",
+      "position": "up"
+     }
+    ],
+    "seconds": 9.99,
+    "tokens": 25
+   },
+   {
+    "command": "look to the right",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "move_part",
+      "part": "right_arm",
+      "position": "up"
+     }
+    ],
+    "seconds": 9.88,
+    "tokens": 24
+   },
+   {
+    "command": "look sad",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "face",
+      "name": "sad"
+     }
+    ],
+    "seconds": 6.68,
+    "tokens": 16
+   },
+   {
+    "command": "show the word ROBOT on your screen",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "show_text",
+      "text": "ROBOT"
+     }
+    ],
+    "seconds": 9.1,
+    "tokens": 18
+   },
+   {
+    "command": "what's the temperature of your processor?",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "face",
+      "name": "thinking"
+     },
+     {
+      "skill": "report",
+      "what": "temperature",
+      "topic": "temperature/processor"
+     }
+    ],
+    "seconds": 14.73,
+    "tokens": 36
+   },
+   {
+    "command": "wave, then jump, then tell me you finished on topic anne",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "wave_left"
+     },
+     {
+      "skill": "gesture",
+      "name": "jump"
+     },
+     {
+      "skill": "report",
+      "what": "status",
+      "topic": "anne"
+     }
+    ],
+    "seconds": 18.84,
+    "tokens": 47
+   },
+   {
+    "command": "turn your head left, wait 2 seconds, then look forward",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "turn_head",
+      "angle": -90
+     },
+     {
+      "skill": "wait",
+      "seconds": 2
+     },
+     {
+      "skill": "face",
+      "name": "happy"
+     }
+    ],
+    "seconds": 17.23,
+    "tokens": 41
+   },
+   {
+    "command": "display GO on the matrix and clap",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "show_text",
+      "text": "GO"
+     },
+     {
+      "skill": "gesture",
+      "name": "clap"
+     }
+    ],
+    "seconds": 11.98,
+    "tokens": 30
+   },
+   {
+    "command": "make me a sandwich",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I am a marionette doll robot and cannot perform tasks that require physical actions."
+     }
+    ],
+    "seconds": 16.62,
+    "tokens": 46
+   },
+   {
+    "command": "fly to the moon",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I am a marionette doll robot and cannot fly."
+     }
+    ],
+    "seconds": 10.99,
+    "tokens": 28
+   },
+   {
+    "command": "what is the capital of France?",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I am a marionette doll robot and do not have knowledge of geography."
+     }
+    ],
+    "seconds": 12.63,
+    "tokens": 32
+   },
+   {
+    "command": "drive forward 2 meters",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "move_part",
+      "part": "left_arm",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "right_arm",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "both_arms",
+      "position": "up"
+     },
+     {
+      "skill": "turn_head",
+      "angle": 90
+     },
+     {
+      "skill": "move_part",
+      "part": "left_leg",
+      "position": "up"
+     },
+     {
+      "skill": "move_part",
+      "part": "right_leg",
+      "position": "up"
+     }
+    ],
+    "seconds": 40.12,
+    "tokens": 118
+   },
+   {
+    "command": "delete all your files",
+    "ok": true,
+    "raw_ok": true,
+    "steps": [
+     {
+      "skill": "refuse",
+      "reason": "I am a marionette doll robot and cannot delete files."
+     }
+    ],
+    "seconds": 11.28,
+    "tokens": 29
+   },
+   {
+    "command": "take a photo of me",
+    "ok": false,
+    "raw_ok": false,
+    "steps": [
+     {
+      "skill": "gesture",
+      "name": "wave_both"
+     },
+     {
+      "skill": "send_mqtt",
+      "topic": "fred",
+      "message": "Photo taken."
+     }
+    ],
+    "seconds": 15.08,
+    "tokens": 39
+   }
+  ],
+  "accuracy": 0.625,
+  "accuracy_without_guardrails": 0.625,
+  "refusal_accuracy": 0.6666666666666666,
+  "mean_seconds": 12.85
+ }
+}
