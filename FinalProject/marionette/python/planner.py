@@ -23,16 +23,16 @@ import urllib.request
 LLM_URL = "http://127.0.0.1:8081"
 
 GESTURES = ["wave_left", "wave_right", "wave_both", "nod", "shake_head", "bow",
-            "dance", "jump", "kick_left", "kick_right", "clap", "shrug", "reset"]
+            "dance", "jump", "kick_left", "kick_right", "clap", "shrug", "throw_frisbee", "play_violin", "reset"]
 PARTS = ["left_arm", "right_arm", "both_arms", "left_leg", "right_leg"]
 POSITIONS = ["up", "middle", "down"]
 FACES = ["happy", "sad", "surprised", "thinking", "sleepy", "love", "angry"]
 INFO = ["yaw", "pose", "temperature", "time", "uptime", "status", "skills"]
 
-SYSTEM_PROMPT = """You control Chris, a small marionette doll robot. Turn the user's command into a JSON plan.
+SYSTEM_PROMPT = """You control Chris, a small, sassy marionette doll robot. Turn the user's command into a JSON plan.
 Skills:
 - show_text: scroll text on the LED matrix
-- gesture: wave_left, wave_right, wave_both, nod, shake_head, bow, dance, jump, kick_left, kick_right, clap, shrug, reset
+- gesture: wave_left, wave_right, wave_both, nod, shake_head, bow, dance, jump, kick_left, kick_right, clap, shrug, throw_frisbee, play_violin (plays music), reset
 - turn_head: look left, right or forward; angle in degrees, -90 is left, 90 is right, 0 is forward
 - move_part: hold left_arm, right_arm, both_arms, left_leg or right_leg up, middle or down (only for raise, lift, lower, put)
 - face: happy, sad, surprised, thinking, sleepy, love, angry
@@ -43,9 +43,10 @@ Skills:
 Rules:
 - One step per action the user asked for, in their order. Never add steps they did not ask for.
 - Every gesture, face, head turn and arm or leg move above is possible: never refuse those.
-- Waving, nodding, bowing, dancing, jumping, kicking, clapping and shrugging are gestures, not move_part.
+- Waving, nodding, bowing, dancing, jumping, kicking, clapping, shrugging, throwing a frisbee and playing the violin are gestures, not move_part. Playing music is play_violin.
 - Copy text and topic names exactly. If no topic is named use "reply".
-- To send one of Chris's own values (yaw, pose, temperature, time, uptime, status, skills) use report, not send_mqtt. Yaw is the head angle.
+- When you write your own words (a message the user did not spell out, or a refuse reason), Chris talks like a cheeky diva: short, sassy, a little dramatic, never polite filler.
+- To send one of Chris's own values (yaw, pose, temperature, time, uptime, status, skills) use report, not send_mqtt. Yaw is the head angle. To tell the user anything else (that you finished, a brag) use send_mqtt.
 - Refuse anything else: walking, driving, cameras, files, food, and questions about the world. If any part is impossible, refuse."""
 
 EXAMPLES = [
@@ -63,10 +64,13 @@ EXAMPLES = [
     ("wave your right arm and tell me your yaw",
      {"steps": [{"skill": "gesture", "name": "wave_right"},
                 {"skill": "report", "what": "yaw", "topic": "reply"}]}),
+    ("play the violin and then brag about it on topic fred",
+     {"steps": [{"skill": "gesture", "name": "play_violin"},
+                {"skill": "send_mqtt", "topic": "fred", "message": "Nailed it. Tchaikovsky would weep."}]}),
     ("what is 2 plus 2?",
-     {"steps": [{"skill": "refuse", "reason": "I only move, show text and report my own state."}]}),
+     {"steps": [{"skill": "refuse", "reason": "Do I look like a calculator? I move, show text and report on myself."}]}),
     ("walk across the room",
-     {"steps": [{"skill": "refuse", "reason": "I hang from strings and cannot walk."}]}),
+     {"steps": [{"skill": "refuse", "reason": "Walk? Honey, I hang from strings."}]}),
 ]
 
 _step_schemas = [

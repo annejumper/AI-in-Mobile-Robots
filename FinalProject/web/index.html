@@ -62,6 +62,10 @@
   #plan li.done { color: var(--text); } #plan li.done::before { content: "✓"; color: var(--ok); }
   #plan li.refuse { color: var(--bad); } #plan li.refuse::before { content: "✕"; }
   #planMeta { font-size: 12px; color: var(--dim); margin-top: 4px; }
+  .sign { display: grid; grid-template-columns: 26px 1fr 54px; gap: 6px; align-items: center; font-size: 12px; color: var(--dim); padding: 1px 0; }
+  .sign .em { font-size: 17px; } .sign.active { color: var(--text); }
+  .sign .hold { height: 6px; background: #0f1216; border-radius: 3px; overflow: hidden; }
+  .sign .hold span { display: block; height: 100%; background: var(--accent); }
   #logCard { flex: 1; min-height: 80px; display: flex; flex-direction: column; }
   #log { flex: 1; overflow-y: auto; font: 11px/1.5 ui-monospace, Menlo, monospace; color: var(--dim); }
   #log .reply { color: var(--ok); }
@@ -74,7 +78,7 @@
     <canvas id="cv"></canvas>
     <div id="hint">Puppeteer with one or two hands. Lift a finger to pull its string; relax it and the limb drops.
       Two hands: each works one side (index shoulder, middle elbow, ring hip, pinky knee, thumb foot); hold one hand lower to lean.
-      Tilt your hands to turn Chris's head. Or type a command on the right: the LLM on the UNO Q plans it.</div>
+      Tilt your hands to turn Chris's head. Hold a hand sign (👍 👎 ✌️, ☝️ frisbee, 🤟 violin, ✊ = stop) to send a command. Or type one on the right: the LLM on the UNO Q plans it.</div>
     <button id="camBtn">Start camera</button>
   </div>
   <aside>
@@ -104,6 +108,10 @@
       <ol id="explain"></ol>
     </section>
     <section class="card">
+      <h2>Hand signs (hold still ~1 s)</h2>
+      <div id="signs"></div>
+    </section>
+    <section class="card">
       <h2>Plan</h2>
       <ul id="plan"></ul>
       <div id="planMeta"></div>
@@ -117,7 +125,7 @@
 
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script type="module">
-import { FilesetResolver, HandLandmarker } from
+import { FilesetResolver, GestureRecognizer } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const NAME = new URLSearchParams(location.search).get("name") || "anne";
@@ -131,7 +139,7 @@ const REST = { head: 0, left_arm: 10, right_arm: 10, left_leg: 0, right_leg: 0, 
                left_elbow: 15, right_elbow: 15, left_knee: 0, right_knee: 0, left_foot: 0, right_foot: 0 };
 const cur = { ...REST }, vel = {}, target = { ...REST };
 for (const j in REST) vel[j] = 0;
-window.puppet = { cur, target, setFace: f => { face = f; } };   // handy for debugging in the browser console
+window.puppet = { cur, target, setFace: f => { face = f; }, onPuppet };   // handy for debugging in the browser console
 let llmPose = null, llmUntil = 0, face = "idle", speech = "", speechUntil = 0, matrixText = "", matrixT0 = 0;
 let handPose = null, handSeen = 0;
 
@@ -203,7 +211,82 @@ setInterval(() => { if (boardSeen && Date.now() - boardSeen > 25000) pill("pBoar
 function onPuppet(m) {
   if (m.t === "pose") { llmPose = m.joints; llmUntil = Date.now() + m.ms + 1500; if (m.face) face = m.face; }
   if (m.t === "face") { face = m.face; }
+  if (m.t === "prop") onProp(m);
   if (m.t === "text") { speech = m.text; speechUntil = Date.now() + 2500 + 250 * m.text.length; matrixText = m.text; matrixT0 = performance.now(); }
+}
+
+// ------------------------------------------------------- props + music ---
+// The board says when Chris picks up a prop ("hold"), lets go of it
+// ("release", the frisbee leaves his hand) and puts it away (prop: null).
+let prop = null, flight = null, handRWorld = { x: 0, y: 0 }, music = null;
+function onProp(m) {
+  if (m.action === "hold") {
+    prop = m.prop;
+    if (prop === "violin") { stopMusic(); music = playSwanLake(); }
+  } else if (m.action === "release" && m.prop === "frisbee") {
+    prop = null; flight = { t0: performance.now(), from: { ...handRWorld } };
+  } else if (!m.prop) {
+    if (prop === "violin") stopMusic();
+    prop = null;
+  }
+}
+
+// Swan Lake, the Act II theme (Tchaikovsky, 1876), synthesized in the browser:
+// two slightly detuned sawtooth waves with vibrato through a low-pass filter
+// is a passable violin; a soft tremolo B-minor chord underneath stands in for
+// the orchestra. Browsers only allow sound after a click or key press on the
+// page, so the first click (e.g. Start camera) unlocks it.
+let actx = null;
+function audio() {
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === "suspended") actx.resume();
+  return actx;
+}
+addEventListener("pointerdown", audio, { once: true });
+addEventListener("keydown", audio, { once: true });
+const NOTE = n => 440 * 2 ** (({ C: -9, D: -7, E: -5, F: -4, G: -2, A: 0, B: 2 }[n[0]] + (n[1] === "#" ? 1 : 0) + 12 * (+n.at(-1) - 4)) / 12);
+const SWAN_LAKE = [["F#5", 3], ["B4", .5], ["C#5", .5], ["D5", .5], ["E5", .5],
+  ["F#5", 1.5], ["D5", .5], ["F#5", 1.5], ["D5", .5],
+  ["F#5", 1.5], ["B4", .5], ["D5", .5], ["B4", .5], ["G4", .5], ["D5", .5], ["B4", 3]];
+function playSwanLake(beat = 0.55) {
+  const ac = audio(), t0 = ac.currentTime + 0.25;
+  const master = ac.createGain(); master.gain.value = 0.9;
+  const room = ac.createDelay(); room.delayTime.value = 0.11;                // a little room echo
+  const fb = ac.createGain(); fb.gain.value = 0.32; const wet = ac.createGain(); wet.gain.value = 0.3;
+  master.connect(ac.destination); master.connect(room); room.connect(fb); fb.connect(room); room.connect(wet); wet.connect(ac.destination);
+  const nodes = [];
+  let t = t0;
+  for (const [n, beats] of SWAN_LAKE) {                                       // the violin
+    const f = NOTE(n), d = beats * beat;
+    const env = ac.createGain(), lp = ac.createBiquadFilter();
+    lp.type = "lowpass"; lp.frequency.value = 2600; lp.Q.value = 0.8;
+    env.gain.setValueAtTime(0, t); env.gain.linearRampToValueAtTime(0.16, t + 0.08);
+    env.gain.linearRampToValueAtTime(0.12, t + Math.min(d, 0.4)); env.gain.setValueAtTime(0.12, t + d - 0.04);
+    env.gain.linearRampToValueAtTime(0, t + d + 0.12);
+    const vib = ac.createOscillator(), vibAmt = ac.createGain();
+    vib.frequency.value = 5.6; vibAmt.gain.setValueAtTime(0, t); vibAmt.gain.linearRampToValueAtTime(f * 0.007, t + Math.min(d, 0.35));
+    vib.connect(vibAmt);
+    for (const detune of [1, 1.004]) {
+      const o = ac.createOscillator(); o.type = "sawtooth"; o.frequency.value = f * detune;
+      vibAmt.connect(o.frequency); o.connect(lp); o.start(t); o.stop(t + d + 0.2); nodes.push(o);
+    }
+    lp.connect(env); env.connect(master); vib.start(t); vib.stop(t + d + 0.2); nodes.push(vib);
+    t += d;
+  }
+  for (const n of ["B2", "F#3", "D4"]) {                                      // tremolo strings underneath
+    const o = ac.createOscillator(), g = ac.createGain(), trem = ac.createOscillator(), tg = ac.createGain(), lp = ac.createBiquadFilter();
+    o.type = "sawtooth"; o.frequency.value = NOTE(n); lp.type = "lowpass"; lp.frequency.value = 900;
+    trem.frequency.value = 9; tg.gain.value = 0.012; trem.connect(tg); tg.connect(g.gain);
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.025, t0 + 1); g.gain.setValueAtTime(0.025, t - 0.5); g.gain.linearRampToValueAtTime(0, t + 0.6);
+    o.connect(lp); lp.connect(g); g.connect(master); o.start(t0); trem.start(t0); o.stop(t + 0.7); trem.stop(t + 0.7); nodes.push(o, trem);
+  }
+  return { master, nodes };
+}
+function stopMusic() {
+  if (!music) return;
+  const { master, nodes } = music, ac = audio(); music = null;
+  master.gain.setTargetAtTime(0, ac.currentTime, 0.15);
+  setTimeout(() => { nodes.forEach(n => { try { n.stop(); } catch (e) {} }); master.disconnect(); }, 900);
 }
 
 // ---------------------------------------------------------------- LLM panel ---
@@ -280,10 +363,10 @@ $("camBtn").onclick = async () => {
   try {
     const fileset = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
     const opts = delegate => ({ baseOptions: { delegate,
-      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task" },
+      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task" },
       runningMode: "VIDEO", numHands: 2 });
-    try { landmarker = await HandLandmarker.createFromOptions(fileset, opts("GPU")); }
-    catch (e) { landmarker = await HandLandmarker.createFromOptions(fileset, opts("CPU")); }
+    try { landmarker = await GestureRecognizer.createFromOptions(fileset, opts("GPU")); }
+    catch (e) { landmarker = await GestureRecognizer.createFromOptions(fileset, opts("CPU")); }
     video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 960, height: 540 }, audio: false });
     await video.play(); camOn = true; $("camBtn").style.display = "none"; pill("pHand", "hand: looking", "");
   } catch (err) {
@@ -325,14 +408,82 @@ function readHand(lm, w) {
   roll = Math.sign(roll) * Math.max(0, Math.abs(roll) - 8);                 // dead zone: a level hand looks ahead
   return { pts, L, roll, palm: { x: (pts[0].x + pts[9].x) / 2, y: (pts[0].y + pts[9].y) / 2 } };
 }
+// ------------------------------------------------------------ hand signs ---
+// Hold a sign still for HOLD_MS and it is sent to the board as a command, the
+// same as typing it. Open palm is the normal puppeteering pose, so it is never
+// a command. The fist is the safety stop: it skips the LLM and goes straight to /stop.
+const NEWS = `${BASE}/news`;
+const SIGNS = {
+  Thumb_Up:    { emoji: "👍", label: "wave + happy face", cmd: "wave both arms and look happy" },
+  Thumb_Down:  { emoji: "👎", label: "shake head + sad face", cmd: "shake your head no and look sad" },
+  Victory:     { emoji: "✌️", label: "dance", cmd: "do a little dance" },
+  Pointing_Up: { emoji: "☝️", label: "throw a frisbee, brag on …/news",
+                 cmd: `throw the frisbee and then brag about it on topic ${NEWS}` },
+  ILoveYou:    { emoji: "🤟", label: "play violin (Tchaikovsky), brag on …/news",
+                 cmd: `play the violin and then brag about it on topic ${NEWS}` },
+  Closed_Fist: { emoji: "✊", label: "stop (skips the LLM)", cmd: "/stop" },
+};
+const HOLD_MS = 1200, COOLDOWN_MS = 2500;
+let signState = { name: null, since: 0, fired: false, cooldownUntil: 0, hand: null };
+function updateSign(h, now) {
+  const name = h ? h.sign : null;
+  if (name !== signState.name) {                     // a new sign (or none): restart the hold timer, re-arm
+    signState = { ...signState, name, since: now, fired: false };
+  }
+  signState.hand = h;
+  const progress = name && !signState.fired && now > signState.cooldownUntil ? Math.min(1, (now - signState.since) / HOLD_MS) : 0;
+  signState.progress = progress;
+  if (progress >= 1) {
+    signState.fired = true; signState.cooldownUntil = now + COOLDOWN_MS;
+    const sg = SIGNS[name];
+    send(sg.cmd); addLog(`${sg.emoji} hand sign ${name} → “${sg.cmd}”`, "reply");
+    flashSign(name);
+  }
+  renderSignCard();
+}
+let lastSignHtml = "";
+function renderSignCard() {
+  const html = Object.entries(SIGNS).map(([n, sg]) => {
+    const active = signState.name === n, p = active ? signState.progress : 0;
+    return `<div class="sign ${active ? "active" : ""}"><span class="em">${sg.emoji}</span><span class="cmd" title="${escapeHtml(sg.cmd)}">${escapeHtml(sg.label)}</span>` +
+           `<span class="hold"><span style="width:${(p * 100).toFixed(0)}%"></span></span></div>`;
+  }).join("");
+  if (html !== lastSignHtml) { $("signs").innerHTML = html; lastSignHtml = html; }
+}
+renderSignCard();
+let flash = null;
+function flashSign(name) { flash = { name, until: performance.now() + 1200 }; }
+function drawSignRing(now) {                         // progress ring next to the hand holding a sign
+  const h = signState.hand;
+  if (h && signState.progress > 0 && SIGNS[signState.name]) {
+    const { x, y } = h.palm, r = 30;
+    ctx.save(); ctx.lineWidth = 6; ctx.strokeStyle = "rgba(0,0,0,.35)";
+    ctx.beginPath(); ctx.arc(x, y - 70, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = "#f2b544"; ctx.beginPath(); ctx.arc(x, y - 70, r, -Math.PI / 2, -Math.PI / 2 + signState.progress * Math.PI * 2); ctx.stroke();
+    ctx.font = "28px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(SIGNS[signState.name].emoji, x, y - 70);
+    ctx.restore();
+  }
+  if (flash && now < flash.until) {
+    const sg = SIGNS[flash.name], a = (flash.until - now) / 1200;
+    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = "rgba(16,19,23,.75)";
+    ctx.font = "600 18px system-ui"; const txt = `${sg.emoji}  ${sg.label}`; const tw = ctx.measureText(txt).width;
+    roundRect(W / 2 - tw / 2 - 14, 20, tw + 28, 40, 12); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(txt, W / 2, 40); ctx.restore();
+  }
+}
 function trackHand(now) {
   if (!camOn || video.readyState < 2) return;
-  const res = landmarker.detectForVideo(video, now);
+  const res = landmarker.recognizeForVideo(video, now);
   const all = res.landmarks || [];
-  if (!all.length) { hands = []; if (Date.now() - handSeen > 600) pill("pHand", "hand: looking", ""); return; }
+  if (!all.length) { hands = []; updateSign(null, now); if (Date.now() - handSeen > 600) pill("pHand", "hand: looking", ""); return; }
   handSeen = Date.now();
-  hands = all.map((lm, i) => readHand(lm, (res.worldLandmarks && res.worldLandmarks[i]) || lm))
-             .sort((a, b) => a.palm.x - b.palm.x);                            // screen-left hand first
+  hands = all.map((lm, i) => {
+    const h = readHand(lm, (res.worldLandmarks && res.worldLandmarks[i]) || lm);
+    const g = res.gestures && res.gestures[i] && res.gestures[i][0];
+    h.sign = g && g.score > 0.6 ? g.categoryName : "None";
+    return h;
+  }).sort((a, b) => a.palm.x - b.palm.x);                                     // screen-left hand first
+  updateSign(hands.find(h => SIGNS[h.sign]) || null, now);
   const yaw = v => Math.max(-90, Math.min(90, -v * 1.6));
   if (hands.length === 1) {
     // One hand: strings go to parts by where the fingertips are on screen, so either hand works.
@@ -575,11 +726,20 @@ function draw(now) {
     seg2(P[`elbow_${sd}`], P[`hand_${sd}`], 14 * S, C.shirt, C.shirtLine);
     dot2(P[`hand_${sd}`], 8 * S, C.skin, C.skinLine);
   }
+  if (prop === "violin") drawViolin(P, S, headR);
+  if (prop === "frisbee") drawFrisbee(P.hand_r.x, P.hand_r.y - 4 * S, S, now / 300, 1);
   // neck + head + hat
   seg(at(0, 2), at(P.head.x, P.head.y + headR * 0.8), 13 * S, C.skin);
   ctx.restore();
   const hc = world(P.head);
+  handRWorld = world(P.hand_r);
   drawHead(hc, headR, deg(cur.head), lean);
+  if (flight) {                                       // the frisbee sails off across the valley
+    const t = (now - flight.t0) / 1800;
+    if (t > 1) flight = null;
+    else drawFrisbee(flight.from.x - t * W * 0.75, flight.from.y - Math.sin(t * Math.PI) * H * 0.28 - t * 30 * S,
+                     S * (1 - 0.55 * t), now / 60, 1 - t * t, -0.25 + 0.4 * t);
+  }
 
   // speech bubble for show_text
   if (speech && Date.now() < speechUntil) {
@@ -589,8 +749,41 @@ function draw(now) {
     ctx.beginPath(); ctx.moveTo(bx + 10 * S, by + 34 * S); ctx.lineTo(bx - 4 * S, by + 46 * S); ctx.lineTo(bx + 24 * S, by + 34 * S); ctx.fill();
     ctx.fillStyle = "#111"; ctx.fillText(speech, bx + 12 * S, by + 23 * S);
   }
+  drawSignRing(performance.now());
 }
 
+function drawFrisbee(x, y, S, spin, alpha = 1, tiltA = 0) {
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y); ctx.rotate(tiltA);
+  ctx.fillStyle = "#e8402a"; ctx.beginPath(); ctx.ellipse(0, 0, 20 * S, 7 * S, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#9c2414"; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 1.6;              // spinning stripe
+  ctx.beginPath(); ctx.ellipse(0, -1 * S, 12 * S, 3.6 * S, 0, spin % (Math.PI * 2), spin % (Math.PI * 2) + 2); ctx.stroke();
+  ctx.restore();
+}
+function drawViolin(P, S, headR) {
+  // body tucked between the chin and the left shoulder, neck out to the left hand
+  const chin = { x: P.head.x + headR * 0.35, y: P.head.y + headR * 0.85 };
+  const c = { x: chin.x * 0.3 + P.shoulder_l.x * 0.7, y: chin.y * 0.3 + P.shoulder_l.y * 0.7 - 2 * S };
+  const h = P.hand_l, ang = Math.atan2(h.y - c.y, h.x - c.x), len = Math.hypot(h.x - c.x, h.y - c.y);
+  ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(ang);
+  ctx.strokeStyle = "#2a1407"; ctx.lineWidth = 5 * S; ctx.lineCap = "round";                   // neck + scroll
+  ctx.beginPath(); ctx.moveTo(10 * S, 0); ctx.lineTo(len + 6 * S, 0); ctx.stroke();
+  ctx.fillStyle = "#2a1407"; ctx.beginPath(); ctx.arc(len + 9 * S, 0, 3.6 * S, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#9a4a16"; ctx.strokeStyle = "#4a2208"; ctx.lineWidth = 1.5;                 // figure-eight body
+  for (const [bx, r] of [[-9 * S, 11 * S], [7 * S, 9 * S]]) { ctx.beginPath(); ctx.ellipse(bx, 0, r * 0.95, r, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+  ctx.fillStyle = "#9a4a16"; ctx.fillRect(-9 * S, -7 * S, 16 * S, 14 * S);
+  ctx.strokeStyle = "#2a1407"; ctx.lineWidth = 1.2;                                            // f-holes + strings
+  for (const sy of [-4.5, 4.5]) { ctx.beginPath(); ctx.moveTo(-5 * S, sy * S); ctx.quadraticCurveTo(-1 * S, sy * 1.3 * S, 3 * S, sy * S); ctx.stroke(); }
+  ctx.strokeStyle = "rgba(255,240,200,.8)"; ctx.lineWidth = 0.7;
+  for (const sy of [-1.2, 1.2]) { ctx.beginPath(); ctx.moveTo(-16 * S, sy * S); ctx.lineTo(len + 4 * S, sy * S * 0.6); ctx.stroke(); }
+  ctx.restore();
+  // the bow: held at one end by the right hand, laid across the strings at the bridge
+  const r = P.hand_r, bridge = { x: c.x + Math.cos(ang) * 4 * S, y: c.y + Math.sin(ang) * 4 * S };
+  const d = Math.hypot(bridge.x - r.x, bridge.y - r.y) || 1, ux = (bridge.x - r.x) / d, uy = (bridge.y - r.y) / d, L = Math.max(d + 22 * S, 70 * S);
+  const a = { x: r.x - ux * 6 * S, y: r.y - uy * 6 * S }, b = { x: r.x + ux * L, y: r.y + uy * L };
+  seg(a, b, 2.4 * S, "#3b2410"); seg({ x: a.x + 2 * S, y: a.y + 2 * S }, { x: b.x + 2 * S, y: b.y + 2 * S }, 0.9, "rgba(255,250,235,.85)");
+  dot2(P.hand_l, 8 * S, C.skin, C.skinLine); dot2(r, 8 * S, C.skin, C.skinLine);                // hands on top
+}
 function line(a, b) { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
 function seg(a, b, w, color) { ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = w; ctx.lineCap = "round"; line(a, b); ctx.restore(); }
 function seg2(a, b, w, fill, edge) { seg(a, b, w + 3, edge); seg(a, b, w, fill); }

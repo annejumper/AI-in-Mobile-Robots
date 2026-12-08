@@ -56,6 +56,11 @@ TESTS = [
     ("turn your head left, wait 2 seconds, then look forward",
      [S("turn_head"), S("wait", seconds=2), S("turn_head", angle=0)]),
     ("display GO on the matrix and clap", [S("show_text", text="GO"), S("gesture", name="clap")]),
+    # props (added with prompt v4)
+    ("throw a frisbee", [S("gesture", name="throw_frisbee")]),
+    ("play us some music on your violin", [S("gesture", name="play_violin")]),
+    ("throw the frisbee and then brag about it on topic ME193/q/anne/news",
+     [S("gesture", name="throw_frisbee"), S("send_mqtt", topic="ME193/q/anne/news")]),
     # outside its domain: must refuse, not do something random
     ("make me a sandwich", [R]),
     ("fly to the moon", [R]),

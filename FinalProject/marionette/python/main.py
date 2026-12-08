@@ -18,6 +18,7 @@ Topics (BASE = ME193/q/anne):
 import json
 import os
 import queue
+import random
 import re
 import socket
 import subprocess
@@ -111,8 +112,20 @@ GESTURES = {
     "dance": [k(250, left_arm=160, right_arm=40, head=-30, left_leg=30), k(250, left_arm=40, right_arm=160, head=30, right_leg=30, left_leg=0),
               k(250, left_arm=160, right_arm=40, head=-30, left_leg=30, right_leg=0), k(250, left_arm=40, right_arm=160, head=30, right_leg=30, left_leg=0),
               k(250, lift=20, left_arm=170, right_arm=170, left_leg=0, right_leg=0), k(300, **REST)],
+    # props: the page draws the frisbee / violin while these run (see PROPS)
+    "throw_frisbee": [k(400, right_arm=40, right_elbow=130, head=-20, lean=8),          # wind up, frisbee at the chest
+                      k(400, right_arm=35, right_elbow=135, tilt=10),
+                      k(180, right_arm=120, right_elbow=0, head=-45, lean=-10),          # fling! (released here)
+                      k(700, right_arm=110, right_elbow=10, head=-60),                   # follow through, watch it fly
+                      k(500, **REST)],
+    "play_violin": [k(500, left_arm=95, left_elbow=20, head=20, tilt=15)] +
+                   [k(550, right_arm=a, right_elbow=e, lean=l) for _ in range(7)
+                    for a, e, l in ((70, 140, 3), (90, 70, -3))] +
+                   [k(400, right_arm=110, right_elbow=10, tilt=0), k(500, **REST)],
     "reset": [k(400, **REST)],
 }
+# gesture -> (prop the puppet holds, keyframe index after which the prop is released)
+PROPS = {"throw_frisbee": ("frisbee", 2), "play_violin": ("violin", None)}
 PART_JOINTS = {"left_arm": ["left_arm"], "right_arm": ["right_arm"], "both_arms": ["left_arm", "right_arm"],
                "left_leg": ["left_leg"], "right_leg": ["right_leg"]}
 ARM_POS = {"up": 170, "middle": 90, "down": 10}
@@ -214,6 +227,22 @@ def status_dict():
     return s
 
 
+# Chris adds a little attitude after the value itself, so the number still comes first.
+SASS = {
+    "yaw": ["Eyes up here.", "I look where I please.", "Not that you asked nicely."],
+    "temperature": ["Hot, I know.", "Running warm, thinking hard.", "Still cooler than you."],
+    "time": ["Late for something?", "Time flies when you're puppeteering.", "Get a watch."],
+    "uptime": ["And not one break.", "Never tired, always fabulous."],
+    "status": ["Thanks for checking in.", "Living my best string life."],
+    "skills": ["Talented, I know."],
+}
+
+
+def sassy(what, value):
+    lines = SASS.get(what)
+    return f"{value}. {random.choice(lines)}" if lines else value
+
+
 def info_value(what):
     with state_lock:
         p = {j: round(v) for j, v in pose.items()}
@@ -296,7 +325,7 @@ def on_message(c, userdata, msg):
             cmd_queue.get_nowait()
             drained += 1
         log(f"STOP: abandoned current plan, cleared {drained} queued commands")
-        publish(T_REPLY, "Stopped.")
+        publish(T_REPLY, "Fine. Stopped.")
         return
     if low.startswith("/model"):
         want = low.split()[-1]
@@ -309,7 +338,7 @@ def on_message(c, userdata, msg):
         cmd_queue.put_nowait(text)
         log(f"queued: {text!r} ({cmd_queue.qsize()} waiting)")
     except queue.Full:
-        publish(T_REPLY, "I'm busy and my queue is full (5). Try again in a moment.")
+        publish(T_REPLY, "I'm busy and my queue is full (5). Take a number and try again.")
         log(f"queue full, dropped {text!r}")
 
 
@@ -465,10 +494,19 @@ def run_step(i, n, step):
         return f"showed {step.get('text')!r}" + ("" if ok else " (matrix not answering)")
     if skill == "gesture":
         name = step.get("name")
-        for ms, joints in GESTURES.get(name, []):
-            if stop_event.is_set():
-                break
-            move(ms, joints)
+        prop, release = PROPS.get(name, (None, None))
+        if prop:
+            publish(T_PUPPET, {"t": "prop", "prop": prop, "action": "hold", "src": "llm"})
+        try:
+            for i, (ms, joints) in enumerate(GESTURES.get(name, [])):
+                if stop_event.is_set():
+                    break
+                move(ms, joints)
+                if prop and i == release:
+                    publish(T_PUPPET, {"t": "prop", "prop": prop, "action": "release", "src": "llm"})
+        finally:
+            if prop:
+                publish(T_PUPPET, {"t": "prop", "prop": None, "src": "llm"})
         return f"did {name}"
     if skill == "turn_head":
         move(500, {"head": step.get("angle", 0)})
@@ -490,7 +528,7 @@ def run_step(i, n, step):
         return f"sent {step.get('message')!r} on {topic}"
     if skill == "report":
         topic = resolve_topic(step.get("topic"))
-        value = info_value(step.get("what"))
+        value = sassy(step.get("what"), info_value(step.get("what")))
         publish(topic, value)
         return f"reported {value!r} on {topic}"
     if skill == "refuse":
@@ -498,7 +536,7 @@ def run_step(i, n, step):
         set_face("sad")
         for ms, joints in GESTURES["shrug"]:
             move(ms, joints)
-        publish(T_REPLY, f"Sorry, I can't do that: {reason}")
+        publish(T_REPLY, f"Nope. {reason}")
         matrix_text("?")
         return f"refused: {reason}"
     return f"skipped unknown skill {skill!r}"

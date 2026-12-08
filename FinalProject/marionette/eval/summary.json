@@ -53,5 +53,27 @@
   "mean_s": 12.85,
   "max_s": 40.12,
   "warmup_s": 94.1
+ },
+ "v4/big": {
+  "prompt": "v4",
+  "model": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+  "correct": "24/27",
+  "pct": 89,
+  "refusals": "6/6",
+  "in_domain": "18/21",
+  "mean_s": 12.89,
+  "max_s": 27.18,
+  "warmup_s": 171.0
+ },
+ "v5/big": {
+  "prompt": "v5",
+  "model": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+  "correct": "25/27",
+  "pct": 93,
+  "refusals": "6/6",
+  "in_domain": "19/21",
+  "mean_s": 12.85,
+  "max_s": 27.15,
+  "warmup_s": 177.8
  }
 }
