@@ -1,0 +1,6 @@
+name: Chris hardware test
+description: "Checks the marionette wiring: I2C scan, each servo on the PCA9685 in turn, the OLED chest screen and the MPU-6050 in the head. Results show on the OLED and in the app log."
+icon: 🔧
+version: "0.1.0"
+ports: []
+bricks: []
