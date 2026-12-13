@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chris: servo calibration</title>
+<style>
+  :root {
+    --bg: #101317; --panel: #181c22; --line: #2a3038; --text: #e8eaed; --dim: #9aa3ad;
+    --accent: #f2b544; --ok: #4cc38a; --bad: #e5675c; --blue: #6ea8fe;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 16px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 12px; }
+  h1 { margin: 0; font-size: 20px; } h1 span { color: var(--accent); }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--dim); }
+  .pill.ok { color: var(--ok); border-color: #2d5a45; } .pill.bad { color: var(--bad); border-color: #5a2d2a; }
+  .spacer { flex: 1; }
+  button { background: #262c35; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px;
+    font: inherit; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: none; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #1a1408; border-color: var(--accent); font-weight: 600; }
+  button.stop { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 700; padding: 10px 18px; }
+  button.jog { min-width: 92px; font-weight: 600; }
+  button.jog.held { background: var(--accent); color: #1a1408; }
+  #fault { display: none; background: #3a1e1c; border: 1px solid var(--bad); color: #ffd7d3; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
+  .safety { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; color: var(--dim); }
+  .safety b { color: var(--text); }
+  .safety ol { margin: 4px 0 0; padding-left: 20px; }
+  .global { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; }
+  .global label { color: var(--dim); display: flex; align-items: center; gap: 8px; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card h2 { margin: 0 0 2px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .card h2 .ch { font-size: 12px; color: var(--dim); font-weight: 400; }
+  .card .ready { margin-left: auto; }
+  .steps { color: var(--dim); font-size: 12.5px; margin: 6px 0 10px; padding-left: 18px; }
+  .steps li { margin: 2px 0; } .steps b { color: var(--text); }
+  .track { position: relative; height: 18px; background: #0f1216; border: 1px solid var(--line); border-radius: 6px; margin: 4px 0 2px; }
+  .track .zone { position: absolute; top: 0; bottom: 0; background: #1f3a2d; }
+  .track .tgt { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--accent); }
+  .track .pos { position: absolute; top: 2px; bottom: 2px; width: 10px; margin-left: -5px; border-radius: 3px; background: var(--blue); }
+  .track .mid { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); left: 50%; }
+  .ends { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); }
+  .nums { font: 12px/1.6 ui-monospace, Menlo, monospace; color: var(--dim); margin: 4px 0 8px; }
+  .nums b { color: var(--text); font-weight: 500; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+  .row label { color: var(--dim); font-size: 13px; display: flex; align-items: center; gap: 5px; }
+  input[type=number] { width: 72px; background: #0f1216; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; font: inherit; }
+  .small { font-size: 12px; padding: 4px 8px; }
+  #log { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin-top: 12px;
+    font: 12px/1.6 ui-monospace, Menlo, monospace; color: var(--dim); max-height: 180px; overflow-y: auto; }
+  #log .msg { color: var(--ok); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Chris <span>servo calibration</span></h1>
+    <div class="pills">
+      <span class="pill" id="pMqtt">MQTT …</span>
+      <span class="pill" id="pBoard">board …</span>
+      <span class="pill" id="pPca">servo driver</span>
+      <span class="pill" id="pMpu">head IMU</span>
+      <span class="pill" id="pOled">chest screen</span>
+    </div>
+    <div class="spacer"></div>
+    <button class="stop" id="stopAll" title="Space bar">STOP ALL (space)</button>
+  </header>
+
+  <div id="fault"></div>
+
+  <div class="safety">
+    <b>These servos spin all the way round, so nothing stops them at the wall except this calibration.</b>
+    <ol>
+      <li>Plug the servo battery's USB into the battery, and its red/black wires into the PCA9685 <b>V+</b> terminal (red to +, black to −). If the battery is off, Chris thinks he moved when he didn't.</li>
+      <li>The <b>− / +</b> buttons run a servo only while you hold them; it stops 0.4 s after you let go. Use short presses near a wall, and let go about 1 cm before it.</li>
+      <li>Space bar or <b>STOP ALL</b> stops everything at once.</li>
+      <li>While this page is open, Chris's poses (webcam, commands) don't move the servos. Press <b>Done</b> when you finish.</li>
+    </ol>
+  </div>
+
+  <div class="global">
+    <label>Speed <input type="range" id="speed" min="60" max="400" step="10"> <span id="speedVal">…</span> µs</label>
+    <span style="color:var(--dim);font-size:12px">The arms and legs are timed at this speed: change it first, then measure them.</span>
+    <div class="spacer"></div>
+    <button class="primary" id="save">Save calibration</button>
+    <button id="done">Done</button>
+  </div>
+
+  <div id="grid"></div>
+  <div id="log"></div>
+</main>
+
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+const NAME = "anne";
+const BASE = `ME193/q/${NAME}`;
+const T_CALIB = `${BASE}/calib`, T_STATE = `${BASE}/calib/state`;
+const SERVOS = [
+  { name: "Head", ch: 0, head: true },
+  { name: "Left arm", ch: 1 }, { name: "Right arm", ch: 2 },
+  { name: "Left leg", ch: 3 }, { name: "Right leg", ch: 4 },
+];
+const $ = id => document.getElementById(id);
+let st = null, lastState = 0;
+
+// ------------------------------------------------------------------ mqtt ---
+const client = mqtt.connect("ws://test.mosquitto.org:8080", { clientId: "chris-calib-" + Math.random().toString(16).slice(2, 8) });
+client.on("connect", () => {
+  pill("pMqtt", "MQTT connected", "ok");
+  client.subscribe(T_STATE);
+  send({ cmd: "get" });
+});
+client.on("close", () => pill("pMqtt", "MQTT offline", "bad"));
+client.on("message", (topic, payload) => {
+  let m; try { m = JSON.parse(payload.toString()); } catch { return; }
+  if (m.t === "msg") log(m.text, true);
+  if (m.t === "state") { st = m; lastState = Date.now(); render(); }
+});
+function send(obj) { if (client.connected) client.publish(T_CALIB, JSON.stringify(obj)); }
+setInterval(() => send({ cmd: "get" }), 5000);          // keeps the board in calibration mode
+setInterval(() => {
+  const age = Date.now() - lastState;
+  if (!lastState || age > 3000) pill("pBoard", lastState ? "board not answering" : "waiting for board (is the app running?)", "bad");
+  else pill("pBoard", "board live", "ok");
+}, 1000);
+
+function pill(id, text, cls) { const e = $(id); e.textContent = text; e.className = "pill " + (cls || ""); }
+function log(text, msg) {
+  const d = document.createElement("div");
+  d.className = msg ? "msg" : "";
+  d.textContent = `${new Date().toLocaleTimeString()}  ${text}`;
+  $("log").prepend(d);
+}
+
+// ----------------------------------------------------------------- stop ---
+const jogTimers = new Map();
+function stopAll() {
+  for (const stop of jogTimers.values()) stop();
+  send({ cmd: "stop" });
+  log("STOP ALL");
+}
+$("stopAll").onclick = stopAll;
+window.addEventListener("keydown", e => { if (e.code === "Space") { e.preventDefault(); stopAll(); } });
+window.addEventListener("blur", () => { for (const stop of jogTimers.values()) stop(); });
+
+// Hold-to-run: repeat the jog every 150 ms while held; the sketch stops 0.4 s after the last one.
+function holdButton(btn, ch, dir) {
+  let timer = null;
+  const stop = () => {
+    if (!timer) return;
+    clearInterval(timer); timer = null;
+    btn.classList.remove("held");
+    send({ cmd: "jog", ch, dir: 0 });
+  };
+  btn.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    if (timer) return;
+    btn.setPointerCapture(e.pointerId);
+    btn.classList.add("held");
+    send({ cmd: "jog", ch, dir });
+    timer = setInterval(() => send({ cmd: "jog", ch, dir }), 150);
+  });
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(ev => btn.addEventListener(ev, stop));
+  jogTimers.set(btn, stop);
+}
+
+// ---------------------------------------------------------------- cards ---
+const LIMB_STEPS = `
+  <li>Hold <b>+</b> briefly. It should move the limb <b>up</b>. If it goes down, tick <b>Reverse</b>.</li>
+  <li>Hold <b>−</b> / <b>+</b> until the limb hangs at its lowest safe spot. Press <b>Home is here</b>.</li>
+  <li>Hold <b>+</b> (don't touch −) until it's just short of the wall. Press <b>Top is here</b>.</li>
+  <li>Hold <b>−</b> (don't touch +) back down to the home spot. Press <b>Home is here</b>.</li>
+  <li>Try the <b>Go</b> buttons. If it drifts, redo steps 2 to 4. Then <b>Save calibration</b>.</li>`;
+const HEAD_STEPS = `
+  <li>Hold <b>+</b> briefly. The head should turn to <b>your right</b> as you face Chris. If it turns left, tick <b>Reverse</b>.</li>
+  <li>Hold <b>−</b> / <b>+</b> until Chris looks straight ahead. Press <b>Center is here</b>.</li>
+  <li>Hold <b>+</b>: the angle should go <b>up</b>. If it goes down, tick <b>Flip gyro</b> and redo step 2. Stop just short of the wall and press <b>Limit is here</b>.</li>
+  <li>Hold <b>−</b> all the way to the left, stop just short of the wall, and press <b>Limit is here</b>.</li>
+  <li>Try the <b>Go</b> buttons, then <b>Save calibration</b>.</li>`;
+
+function makeCard(s) {
+  const c = document.createElement("div");
+  c.className = "card";
+  c.innerHTML = `
+    <h2>${s.name} <span class="ch">ch${s.ch}</span><span class="pill ready">…</span></h2>
+    <ol class="steps">${s.head ? HEAD_STEPS : LIMB_STEPS}</ol>
+    <div class="track"><div class="zone"></div>${s.head ? '<div class="mid"></div>' : ""}<div class="tgt"></div><div class="pos"></div></div>
+    <div class="ends">${s.head ? "<span>−90° your left</span><span>0</span><span>your right +90°</span>" : "<span>home (0)</span><span>top (1)</span>"}</div>
+    <div class="nums"></div>
+    <div class="row">
+      <button class="jog minus">◀ hold −</button>
+      <button class="jog plus">hold + ▶</button>
+      <button class="home">${s.head ? "Center is here" : "Home is here"}</button>
+      <button class="top">${s.head ? "Limit is here" : "Top is here"}</button>
+    </div>
+    <div class="row">
+      <span style="color:var(--dim);font-size:13px">Go:</span>
+      ${(s.head ? [-30, -15, 0, 15, 30] : [0, 0.25, 0.5, 0.75, 1]).map(v => `<button class="small go" data-v="${v}">${v}${s.head ? "°" : ""}</button>`).join("")}
+    </div>
+    <div class="row">
+      <label><input type="checkbox" class="rev"> Reverse</label>
+      ${s.head ? '<label><input type="checkbox" class="gflip"> Flip gyro</label>' : ""}
+      <label>Stop pulse <input type="number" class="trim" min="1300" max="1700" step="5"> µs</label>
+      <button class="small test">Test stop (2 s)</button>
+    </div>`;
+  const q = sel => c.querySelector(sel);
+  holdButton(q(".minus"), s.ch, -1);
+  holdButton(q(".plus"), s.ch, +1);
+  q(".home").onclick = () => send({ cmd: "home", ch: s.ch });
+  q(".top").onclick = () => send({ cmd: "top", ch: s.ch });
+  c.querySelectorAll(".go").forEach(b => b.onclick = () => send({ cmd: "goto", ch: s.ch, value: +b.dataset.v }));
+  q(".rev").onchange = e => send({ cmd: "reverse", ch: s.ch, on: e.target.checked });
+  if (s.head) q(".gflip").onchange = e => send({ cmd: "gyro_flip", on: e.target.checked });
+  q(".trim").onchange = e => send({ cmd: "trim", ch: s.ch, us: +e.target.value });
+  q(".test").onclick = () => send({ cmd: "test_stop", ch: s.ch });
+  s.el = c; s.q = q;
+  $("grid").append(c);
+}
+SERVOS.forEach(makeCard);
+
+$("speed").onchange = e => send({ cmd: "speed", us: +e.target.value });
+$("speed").oninput = e => $("speedVal").textContent = e.target.value;
+$("save").onclick = () => send({ cmd: "save" });
+$("done").onclick = () => send({ cmd: "done" });
+
+// --------------------------------------------------------------- render ---
+const pct = (v, lo, hi) => `${Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100))}%`;
+function setIfIdle(el, value, prop = "value") {
+  if (document.activeElement !== el) el[prop] = value;
+}
+function render() {
+  pill("pPca", st.pca ? "servo driver OK" : "servo driver MISSING", st.pca ? "ok" : "bad");
+  pill("pMpu", st.mpu ? `head IMU OK (z ${st.az} g)` : "head IMU MISSING", st.mpu ? "ok" : "bad");
+  pill("pOled", st.oled ? "chest screen OK" : "chest screen missing", st.oled ? "ok" : "bad");
+  $("fault").style.display = st.fault ? "block" : "none";
+  $("fault").textContent = st.fault ? "⚠ " + st.fault : "";
+  setIfIdle($("speed"), st.spd); if (document.activeElement !== $("speed")) $("speedVal").textContent = st.spd;
+  for (const s of SERVOS) {
+    const i = s.ch, q = s.q;
+    const ready = st.rdy[i];
+    const r = q(".ready");
+    r.textContent = ready ? "calibrated" : "not calibrated: won't move on its own";
+    r.className = "pill ready " + (ready ? "ok" : "bad");
+    const [lo, hi] = s.head ? [-90, 90] : [-0.15, 1.15];
+    const zone = q(".zone");
+    if (s.head) { zone.style.left = pct(st.lo[i], lo, hi); zone.style.width = `calc(${pct(st.hi[i], lo, hi)} - ${pct(st.lo[i], lo, hi)})`; }
+    else { zone.style.left = pct(0, lo, hi); zone.style.width = `calc(${pct(1, lo, hi)} - ${pct(0, lo, hi)})`; }
+    q(".pos").style.left = pct(st.pos[i], lo, hi);
+    q(".tgt").style.left = pct(st.tgt[i], lo, hi);
+    const moving = st.us[i] > 0 ? `<b>running</b> (${st.us[i]} µs)` : "still";
+    q(".nums").innerHTML = s.head
+      ? `angle <b>${st.mpu ? st.pos[i].toFixed(1) + "°" : "--"}</b>  target ${st.tgt[i]}°  ${moving}<br>` +
+        `limits <b>${st.lo[i]}°</b> .. <b>${st.hi[i]}°</b>  turn rate ${st.gz} °/s`
+      : `position <b>${st.pos[i].toFixed(2)}</b>  target ${st.tgt[i]}  ${moving}<br>` +
+        `home→top <b>${st.tp[i] || "--"}</b> ms  top→home <b>${st.tn[i] || "--"}</b> ms  last mark ${{ H: "home", T: "top", "-": "none" }[st.mark[i]]}  run since ${st.run[i]} ms`;
+    setIfIdle(q(".rev"), st.sign[i] < 0, "checked");
+    if (s.head) setIfIdle(q(".gflip"), st.gs < 0, "checked");
+    setIfIdle(q(".trim"), st.stop[i]);
+  }
+}
+</script>
+</body>
+</html>

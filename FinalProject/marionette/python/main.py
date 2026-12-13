@@ -14,6 +14,14 @@ Topics (BASE = ME193/q/anne):
   BASE/puppet/live  in   live pose from the webcam page (so "what's your yaw" is true)
   BASE/llm          out  the model's tokens and top-5 guesses as it writes the plan
   BASE/log          out  one line per thing that happened
+  BASE/calib        in   servo calibration commands from web/calib.html (JSON)
+  BASE/calib/state  out  servo positions, calibration and sensors while calibrating
+  BASE/calib/saved  out  (retained) a copy of the last saved calibration
+
+The real marionette: the sketch drives 5 continuous-rotation servos through the
+PCA9685 (head, left arm, right arm, left leg, right leg). Every pose the virtual
+puppet gets is also sent to the sketch as servo targets; the sketch keeps each
+servo inside the limits recorded with web/calib.html (saved in /app/servo_calib.json).
 """
 import json
 import os
@@ -35,6 +43,7 @@ NAME = "anne"
 BASE = f"ME193/q/{NAME}"
 T_CMD, T_STATUS, T_REPLY = f"{BASE}/cmd", f"{BASE}/status", f"{BASE}/reply"
 T_PUPPET, T_LIVE, T_LLM, T_LOG = f"{BASE}/puppet", f"{BASE}/puppet/live", f"{BASE}/llm", f"{BASE}/log"
+T_CALIB, T_CALIB_STATE, T_CALIB_SAVED = f"{BASE}/calib", f"{BASE}/calib/state", f"{BASE}/calib/saved"
 
 APP_DIR = "/app"
 MODELS = {
@@ -144,6 +153,7 @@ def move(ms, joints, src="llm"):
             pose[j] = clamp(j, v)
         msg = {"t": "pose", "joints": dict(pose), "ms": ms, "face": face, "src": src}
     publish(T_PUPPET, msg)
+    send_targets()
     sleep_interruptible(ms / 1000)
 
 
@@ -194,6 +204,161 @@ def matrix_text(text):
     return bridge_ok
 
 
+# -------------------------------------------------------------- hardware ----
+# The sketch does the servo control (see sketch.ino); Python sends it targets and
+# keeps the calibration file.
+SERVOS = ["head", "left_arm", "right_arm", "left_leg", "right_leg"]
+CALIB_FILE = os.path.join(APP_DIR, "servo_calib.json")
+hw = {"state": None,          # last get_state() from the sketch
+      "calib_until": 0.0,     # the calibration page is in control until then
+      "fault": "", "last_sent": 0.0}
+
+
+def pose_targets(p):
+    """Puppet pose in degrees -> servo targets: head in degrees, limbs 0 (home) .. 1 (top)."""
+    def frac(v, lo, hi):
+        return round(max(0.0, min(1.0, (v - lo) / (hi - lo))), 3)
+    return [round(p["head"], 1), frac(p["left_arm"], 10, 170), frac(p["right_arm"], 10, 170),
+            frac(p["left_leg"], 0, 85), frac(p["right_leg"], 0, 85)]
+
+
+def send_targets():
+    if time.time() < hw["calib_until"]:
+        return
+    with state_lock:
+        t = pose_targets(pose)
+    hw["last_sent"] = time.time()
+    bridge_call("set_targets", ",".join(str(v) for v in t))
+
+
+def load_calib():
+    """Push the saved calibration to the sketch. Returns True if there was one."""
+    try:
+        with open(CALIB_FILE) as f:
+            cal = json.load(f)
+    except (OSError, ValueError):
+        return False
+    bridge_call("set_speed", int(cal.get("speed", 150)))
+    bridge_call("set_gyro_sign", int(cal.get("gyro_sign", 1)))
+    for ch, name in enumerate(SERVOS):
+        c = cal.get("servos", {}).get(name)
+        if c:
+            bridge_call("set_config", f"{ch},{c['stop']},{c['sign']},{c['t_pos']},{c['t_neg']},{c['lo']},{c['hi']}")
+    log(f"servo calibration loaded from {CALIB_FILE}")
+    return True
+
+
+def save_calib():
+    st = get_hw_state()
+    if not st:
+        return "no answer from the sketch, nothing saved"
+    cal = {"speed": st["spd"], "gyro_sign": st["gs"], "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
+           "servos": {name: {"stop": st["stop"][i], "sign": st["sign"][i], "t_pos": st["tp"][i],
+                             "t_neg": st["tn"][i], "lo": st["lo"][i], "hi": st["hi"][i]}
+                      for i, name in enumerate(SERVOS)}}
+    with open(CALIB_FILE, "w") as f:
+        json.dump(cal, f, indent=1)
+    publish(T_CALIB_SAVED, cal, retain=True)     # a backup copy on the broker
+    log(f"servo calibration saved to {CALIB_FILE}")
+    return "saved"
+
+
+def get_hw_state():
+    raw = bridge_call("get_state")
+    try:
+        st = json.loads(raw) if raw else None
+    except ValueError:
+        st = None
+    hw["state"] = st
+    return st
+
+
+def wait_settled(timeout):
+    """Wait (up to timeout s) for the servos to reach their targets."""
+    end = time.time() + timeout
+    while time.time() < end and not stop_event.is_set():
+        st = get_hw_state()
+        if not st or not st["mov"]:
+            return
+        time.sleep(0.2)
+
+
+def hardware_thread():
+    """Watch the sketch: reload the calibration if it restarted, report faults,
+    and stream its state to the calibration page while that is open."""
+    bridge_call("stop_all")
+    while True:
+        calibrating = time.time() < hw["calib_until"]
+        st = get_hw_state()
+        if st:
+            if not st["cfg"] and load_calib():    # first start, or the sketch restarted
+                send_targets()
+            if st["fault"] != hw["fault"]:
+                hw["fault"] = st["fault"]
+                if st["fault"]:
+                    log(f"servo fault: {st['fault']}")
+            if calibrating:
+                publish(T_CALIB_STATE, {"t": "state", **st})
+        time.sleep(0.2 if calibrating else 1.0)
+
+
+def calib_reply(text):
+    publish(T_CALIB_STATE, {"t": "msg", "text": text})
+    log(f"calib: {text}")
+
+
+def handle_calib(text):
+    """Commands from web/calib.html. While it is open, poses don't move the servos."""
+    try:
+        m = json.loads(text)
+        cmd, ch = m.get("cmd"), int(m.get("ch", 0))
+    except (ValueError, TypeError, AttributeError):
+        return
+    if not 0 <= ch < len(SERVOS):
+        return
+    name = SERVOS[ch].replace("_", " ")
+    hw["calib_until"] = time.time() + 120
+    if cmd == "jog":
+        bridge_call("jog", ch, int(m.get("dir", 0)))
+    elif cmd == "home":
+        r = bridge_call("mark_home", ch)
+        calib_reply({1: f"{name}: home set here" if ch else "head: center set here",
+                     2: f"{name}: home set, and the time down measured"}.get(r, f"{name}: no answer"))
+    elif cmd == "top":
+        r = bridge_call("mark_top", ch)
+        calib_reply({2: f"{name}: top set, time up measured. Now hold - back down to home and press Home.",
+                     3: "head: right limit set", 4: "head: left limit set"}.get(
+            r, "head: set the center first, then turn more than 3 degrees" if ch == 0 else
+               f"{name}: not taken. Press Home at the bottom first, then hold + for at least 0.2 s"))
+    elif cmd == "trim":
+        bridge_call("set_trim", ch, int(m["us"]))
+    elif cmd == "test_stop":
+        st = hw["state"] or get_hw_state()
+        if st:
+            bridge_call("spin", ch, st["stop"][ch], 2000)
+    elif cmd == "reverse":
+        bridge_call("set_reverse", ch, 1 if m.get("on") else 0)
+    elif cmd == "speed":
+        bridge_call("set_speed", int(m["us"]))
+        calib_reply("speed changed: re-measure the arms and legs (home -> top -> home)")
+    elif cmd == "gyro_flip":
+        bridge_call("set_gyro_sign", -1 if m.get("on") else 1)
+    elif cmd == "goto":
+        st = get_hw_state()
+        if st:
+            t = list(st["tgt"])
+            t[ch] = float(m["value"])
+            bridge_call("set_targets", ",".join(str(v) for v in t))
+    elif cmd == "stop":
+        bridge_call("stop_all")
+    elif cmd == "save":
+        calib_reply(save_calib())
+    elif cmd == "done":
+        hw["calib_until"] = 0
+        send_targets()
+        calib_reply("calibration closed: poses drive the servos again")
+
+
 # ------------------------------------------------------------------ info ----
 def cpu_temperature():
     temps = []
@@ -221,10 +386,21 @@ def status_dict():
         "uptime_s": round(time.time() - START),
         "queued": cmd_queue.qsize(),
         "matrix_ok": bridge_ok,
+        "hardware": hw_summary(),
         "cpu_temp_c": cpu_temperature(),
         "time": time.strftime("%Y-%m-%d %H:%M:%S"),
     })
     return s
+
+
+def hw_summary():
+    st = hw["state"]
+    if not st:
+        return {"sketch": "not answering"}
+    return {"servo_driver": bool(st["pca"]), "imu": bool(st["mpu"]), "chest_screen": bool(st["oled"]),
+            "calibrated": {name: bool(st["rdy"][i]) for i, name in enumerate(SERVOS)},
+            "head_measured_deg": st["pos"][0] if st["mpu"] else None,
+            "fault": st["fault"]}
 
 
 # Chris adds a little attitude after the value itself, so the number still comes first.
@@ -247,6 +423,9 @@ def info_value(what):
     with state_lock:
         p = {j: round(v) for j, v in pose.items()}
     if what == "yaw":
+        st = hw["state"]
+        if st and st["mpu"] and st["rdy"][0]:
+            return f"yaw {round(st['pos'][0])} deg (measured by the gyro in my head)"
         return f"yaw {p['head']} deg"
     if what == "pose":
         return json.dumps(p)
@@ -293,7 +472,7 @@ def resolve_topic(topic):
 
 def on_connect(c, userdata, flags, reason_code, properties):
     log(f"MQTT connected via {state['mqtt_route']} ({reason_code})")
-    c.subscribe([(T_CMD, 0), (T_STATUS, 0), (T_LIVE, 0)])
+    c.subscribe([(T_CMD, 0), (T_STATUS, 0), (T_LIVE, 0), (T_CALIB, 0)])
     mqtt_connected.set()
     publish_status()
 
@@ -308,6 +487,9 @@ def on_message(c, userdata, msg):
     if msg.topic == T_LIVE:
         handle_live(text)
         return
+    if msg.topic == T_CALIB:
+        handle_calib(text)
+        return
     if msg.topic == T_STATUS:
         if not text.startswith("{"):        # a request, not our own heartbeat
             publish_status()
@@ -320,6 +502,7 @@ def on_message(c, userdata, msg):
         return
     if low in ("/stop", "stop", "freeze"):
         stop_event.set()
+        bridge_call("stop_all")
         drained = 0
         while not cmd_queue.empty():
             cmd_queue.get_nowait()
@@ -354,6 +537,8 @@ def handle_live(text):
                 if j in LIMITS:
                     pose[j] = clamp(j, v)
         last_live = time.time()
+        if last_live - hw["last_sent"] > 0.1:     # the webcam sends ~30/s; servos need 10/s
+            send_targets()
     except (ValueError, TypeError, AttributeError):
         pass
 
@@ -547,6 +732,7 @@ def handle_command(command):
     if time.time() - last_live > 1.0:     # nobody is puppeteering: start from rest, not a stale hand pose
         with state_lock:
             pose.update(REST)
+        send_targets()
     with state_lock:
         state["last_command"] = command
     set_state("thinking", f"planning {command!r}")
@@ -579,6 +765,7 @@ def handle_command(command):
             results.append(run_step(i, len(steps), step))
         except Exception as exc:
             results.append(f"step {i} failed: {exc}")
+    wait_settled(3)                       # let the real limbs catch up with the plan
     if steps[0].get("skill") != "refuse":
         set_face("happy")
     summary = "; ".join(results)
@@ -609,5 +796,6 @@ threading.Thread(target=mqtt_thread, daemon=True).start()
 threading.Thread(target=heartbeat_thread, daemon=True).start()
 threading.Thread(target=start_llm, daemon=True).start()
 threading.Thread(target=worker_thread, daemon=True).start()
+threading.Thread(target=hardware_thread, daemon=True).start()
 
 App.run()

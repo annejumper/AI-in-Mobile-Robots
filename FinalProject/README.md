@@ -4,8 +4,7 @@ A small language model running **on the Arduino UNO Q itself** is the brain of a
 You can talk to Chris in plain English over MQTT, puppeteer him with your bare hands in front of a webcam (no physical strings), or flash him a hand sign to send a command.
 He has opinions: whatever he says in his own words comes out sassy.
 
-This is the minimum viable product for the ME193 final project: the doll is virtual for now, drawn in a browser.
-Real servos come next (see [Next steps](#next-steps)).
+Chris exists twice: as a virtual puppet drawn in the browser, and as a real suspended marionette. The real one has 5 servos (head, arms, legs), an MPU-6050 gyro in his head, and an OLED chest screen. Every pose goes to both (see [The real marionette](#the-real-marionette)).
 
 ```
  you / professor                     UNO Q (offline LLM)                          laptop browser
@@ -142,6 +141,22 @@ Click **Start camera** and hold up one or two hands. Lift a finger to pull its s
 
 **From a terminal:** `python3 tools/mqtt_cli.py "wave and tell me your yaw"` (needs `pip install paho-mqtt`).
 
+## The real marionette
+
+The hardware, all on the UNO Q's microcontroller (wiring is in the header of [marionette/sketch/sketch.ino](marionette/sketch/sketch.ino)):
+- **Servos:** 5 on a PCA9685: ch0 head, ch1 left arm, ch2 right arm, ch3 left leg, ch4 right leg.
+- **Gyro:** an MPU-6050 in the back of the head, on its own I2C bus (A4/A5).
+- **Chest screen:** a 1.3" SH1106 OLED showing Chris's face or his words. The LED matrix shows them too.
+
+**The servos are continuous-rotation (M5Stack 360°).** A pulse sets speed, not angle, so nothing in the servo stops a limb at the wall. The sketch sets the limits instead:
+- **Arms and legs, dead reckoning.** Calibration times how long each limb takes, at a fixed speed, to go from *home* (hanging down) to *top* (just short of the wall), and back down. A limb's position is its run time divided by that time, and its target is always clamped to home..top.
+- **Head, closed loop.** The gyro's yaw says where the head really points, and calibration records its left and right limits. If the head turns the wrong way or stops getting closer to its target (for example, the battery is off), it stops and reports a fault.
+- **Off when still.** A servo that has reached its target gets no pulses at all (PCA9685 full-off), so it can't creep. A servo that isn't calibrated never moves on its own.
+
+**Calibrating:** deploy the app, then open `web/calib.html` (served the same way as the puppet page, at `http://localhost:8000/calib.html`). Each servo has hold-to-run − / + buttons and step-by-step instructions. Press **Save calibration** at the end. The calibration lives on the board in `/app/servo_calib.json` (redeploying keeps it), with a backup copy retained on MQTT at `ME193/q/anne/calib/saved`. While the page is open, poses don't move the servos; press **Done** to hand control back.
+
+`hwtest/` is the bring-up app: it scans both I2C buses, moves each servo once, and shows the IMU on the OLED.
+
 ## Limitations
 
 **What works:**
@@ -156,7 +171,8 @@ Click **Start camera** and hold up one or two hands. Lift a finger to pull its s
 - **One command at a time.** Up to 5 more wait in a queue; anything beyond that gets "I'm busy".
 - **About 1 in 14 commands is misread** in testing, for example "kick your right leg" → "right leg down, then up", and "tell me you finished on topic anne" → a status report. Unusual phrasings will do worse than the test set.
 - **Only what the 9 skills and 13 gestures cover.** It can't compose new motions; "do jumping jacks" would be refused or approximated.
-- **The doll is virtual.** "Yaw" is the commanded head angle of the virtual puppet, not a measured one. No IMU yet.
+- **The arms and legs have no position sensor.** Dead reckoning drifts a little with every move: in simulation, about 5% of the range after a dozen fast wave keyframes. It's worse if the servo battery runs low. If a limb's resting spot creeps, re-mark home on the calibration page. The app also assumes Chris is resting (limbs at home, head forward) when it starts.
+- **The real limbs are slower than the virtual ones.** A 250 ms wave keyframe moves a real arm only part of the way, so gestures look smaller on the real doll.
 - **The board's clock is only right on Wi-Fi.** Without network time, `report time` is wrong.
 - **Hand signs are limited to the 7 signs MediaPipe's stock model knows** (one of which, the open palm, is the puppeteering pose). New signs would mean training a custom gesture model.
 - **The sass is mild.** A 1.5B model at temperature 0 writes "I threw the frisbee, it flew high and far!" more often than a real zinger. The canned quips on reports are reliable because they're code.
@@ -165,8 +181,8 @@ Click **Start camera** and hold up one or two hands. Lift a finger to pull its s
 
 ## Next steps
 
-- **Real marionette:** 7 micro servos (head, arms, legs, feet) on a PCA9685, driven from the same pose messages the virtual puppet uses. The skills code doesn't change.
-- **IMU in the head** for real yaw. Commanded-vs-measured yaw would also detect someone holding the head.
+- **Positional servos, or a limit switch per limb**, so the arms and legs know where they are instead of dead reckoning.
+- **Use more of the IMU:** commanded-vs-measured yaw would detect someone holding the head, and the accelerometer could feel a poke or a shake and tell the LLM.
 - **Custom hand signs** trained with MediaPipe Model Maker, so any gesture can be a command.
 - **Record and replay:** puppet a motion with your hand, then say "save that as happy dance" and "do the happy dance".
 - **Faster model:** a fine-tuned 0.5B model, or a model run on the board's GPU or NPU.
