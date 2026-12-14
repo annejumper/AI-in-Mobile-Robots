@@ -141,7 +141,7 @@ VIOLIN_SECONDS = 25                     # how long he plays before fading out
 PIECES = [
     {"file": "music/swanlake.mp3", "start": 0, "words": ["swan"]},
     {"file": "music/laendler.mp3", "start": 0, "words": ["laendler", "ländler", "landler", "sound of music"]},
-    {"file": "music/TchaikovskyNo3.mp3", "start": 0, "words": ["tchaikovsky", "no. 3", "no 3", "number 3", "third"]},
+    {"file": "music/tchaikovsky.mp3", "start": 0, "words": ["tchaikovsky"]},
 ]
 
 
