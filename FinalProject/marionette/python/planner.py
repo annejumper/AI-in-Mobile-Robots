@@ -185,6 +185,35 @@ def plan(command, on_token=None, n_probs=5, max_tokens=200, timeout=180):
 TOPIC_RE = re.compile(r"\btopic\s+[\"']?([\w/\-.]+)", re.I)
 
 
+RUN_RE = re.compile(r"\b(run|running|walk|walking|jog|jogging|march|marching|stroll)\b", re.I)
+LIMBS = {"left_arm", "right_arm", "both_arms", "left_leg", "right_leg", "both_legs"}
+
+
+def run_in_place(command, steps, notes):
+    """The 1.5B model spells "run"/"walk"/"jog"/"march" as a chain of
+    move_part steps (leg up, leg down, ...) despite the examples. When the
+    command asks for one and the plan has no run gesture, swap the first
+    block of limb moves for the run gesture. Going somewhere is refused
+    before this is reached."""
+    if not RUN_RE.search(command):
+        return steps
+    if any(s.get("skill") == "gesture" and s.get("name") == "run" for s in steps):
+        return steps
+    def limb_move(s):
+        return s.get("skill") == "move_part" and s.get("part") in LIMBS
+    start = next((i for i, s in enumerate(steps) if limb_move(s)), None)
+    if start is None:
+        if not steps or all(s.get("skill") == "wait" for s in steps):
+            notes.append("asked to run: using the run gesture")
+            return [{"skill": "gesture", "name": "run"}]
+        return steps
+    end = start
+    while end < len(steps) and (limb_move(steps[end]) or steps[end].get("skill") == "wait"):
+        end += 1
+    notes.append(f"{end - start} limb moves -> run gesture")
+    return steps[:start] + [{"skill": "gesture", "name": "run"}] + steps[end:]
+
+
 def guardrails(command, plan):
     """Plain-code checks on the model's plan. Returns (steps, notes).
 
@@ -201,6 +230,7 @@ def guardrails(command, plan):
         if len(steps) > len(refusals):
             notes.append("plan mixed actions with a refusal: refusing the whole command")
         return refusals[:1], notes
+    steps = run_in_place(command, steps, notes)
     named = TOPIC_RE.findall(command)
     for s in steps:
         if s.get("skill") not in ("send_mqtt", "report"):
