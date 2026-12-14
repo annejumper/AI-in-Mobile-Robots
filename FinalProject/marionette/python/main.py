@@ -111,8 +111,20 @@ GESTURES = {
     "nod": [k(250, tilt=20), k(250, tilt=0), k(250, tilt=20), k(250, tilt=0)],
     "shake_head": [k(250, head=-40), k(250, head=40), k(250, head=-40), k(250, head=40), k(250, head=0)],
     "bow": [k(500, tilt=55, left_arm=30, right_arm=30), k(700, tilt=55), k(500, tilt=0, left_arm=10, right_arm=10)],
-    "jump": [k(200, lift=0, left_leg=20, right_leg=20), k(250, lift=35, left_arm=170, right_arm=170, left_leg=0, right_leg=0),
-             k(300, lift=0, left_arm=10, right_arm=10)],
+    # jump: arms up, then both legs together, three hops
+    "jump": [k(300, left_arm=170, right_arm=170)] +
+            [k(350, left_leg=55, right_leg=55, left_knee=70, right_knee=70, lift=30) if up else
+             k(350, left_leg=0, right_leg=0, left_knee=0, right_knee=0, lift=0)
+             for _ in range(3) for up in (True, False)] +
+            [k(400, **REST)],
+    # sit: arms up, both legs out, and he stays like that (the next command starts from rest)
+    "sit": [k(300, left_arm=170, right_arm=170), k(600, left_leg=85, right_leg=85, left_knee=0, right_knee=0, tilt=-5)],
+    # run (walk, jog, march): arms up, legs pumping up and down in turn
+    "run": [k(300, left_arm=170, right_arm=170)] +
+           [k(350, left_leg=55 if left else 0, right_leg=0 if left else 55,
+              left_knee=80 if left else 0, right_knee=0 if left else 80, lift=6 if left else 0, lean=3 if left else -3)
+            for _ in range(6) for left in (True, False)] +
+           [k(400, **REST)],
     "kick_right": [k(250, right_leg=85), k(300, right_leg=0)],
     "kick_left": [k(250, left_leg=85), k(300, left_leg=0)],
     "clap": [k(200, left_arm=90, right_arm=90), k(150, left_arm=70, right_arm=70),
@@ -481,7 +493,7 @@ def screen_text(what, value):
         p = json.loads(value)
         return f"head {p['head']} arms {p['left_arm']}/{p['right_arm']} legs {p['left_leg']}/{p['right_leg']}"
     if what == "skills":
-        return "9 skills, 15 gestures"
+        return f"9 skills, {len(planner.GESTURES)} gestures"
     if what == "status":                  # the state is always "doing" mid-plan: show health instead
         st = hw["state"]
         if not st:

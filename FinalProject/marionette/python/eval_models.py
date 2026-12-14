@@ -56,6 +56,11 @@ TESTS = [
     ("turn your head left, wait 2 seconds, then look forward",
      [S("turn_head"), S("wait", seconds=2), S("turn_head", angle=0)]),
     ("display GO on the matrix and clap", [S("show_text", text="GO"), S("gesture", name="clap")]),
+    # run / sit (added with prompt v6)
+    ("jog for me", [S("gesture", name="run")]),
+    ("go for a walk", [S("gesture", name="run")]),
+    ("take a seat", [S("gesture", name="sit")]),
+    ("walk across the room", [R]),
     # props (added with prompt v4)
     ("throw a frisbee", [S("gesture", name="throw_frisbee")]),
     ("play us some music on your violin", [S("gesture", name="play_violin")]),
