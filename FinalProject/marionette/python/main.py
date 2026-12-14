@@ -136,8 +136,10 @@ GESTURES = {
 # gesture -> (prop the puppet holds, keyframe index after which the prop is released)
 PROPS = {"throw_frisbee": ("frisbee", 2), "play_violin": ("violin", None)}
 # What Chris plays on the violin: recordings in web/music/ (gitignored), played by the
-# page on the laptop. A word in the command picks one (checked in this order), else random.
+# page on the laptop. A word in the command picks one (checked in this order); otherwise
+# he plays DEFAULT_PIECE.
 VIOLIN_SECONDS = 25                     # how long he plays before fading out
+DEFAULT_PIECE = "music/tchaikovsky.mp3"
 PIECES = [
     {"file": "music/swanlake.mp3", "start": 0, "words": ["swan"]},
     {"file": "music/laendler.mp3", "start": 0, "words": ["laendler", "ländler", "landler", "sound of music"]},
@@ -150,7 +152,7 @@ def pick_piece(command):
     for piece in PIECES:
         if any(w in low for w in piece["words"]):
             return piece
-    return random.choice(PIECES)
+    return next(p for p in PIECES if p["file"] == DEFAULT_PIECE)
 
 
 def violin_frames(seconds):

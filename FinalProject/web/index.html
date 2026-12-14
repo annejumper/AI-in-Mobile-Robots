@@ -222,7 +222,8 @@ let prop = null, flight = null, handRWorld = { x: 0, y: 0 }, music = null;
 function onProp(m) {
   if (m.action === "hold") {
     prop = m.prop;
-    if (prop === "violin") { stopMusic(); music = playViolinMusic(m.music, m.start); }
+    // only the tab you're looking at plays, so a second open tab doesn't play on top of it
+    if (prop === "violin" && !document.hidden) { stopMusic(); music = playViolinMusic(m.music, m.start); }
   } else if (m.action === "release" && m.prop === "frisbee") {
     prop = null; flight = { t0: performance.now(), from: { ...handRWorld } };
   } else if (!m.prop) {
@@ -453,7 +454,7 @@ const SIGNS = {
   Victory:     { emoji: "✌️", label: "dance", cmd: "do a little dance" },
   Pointing_Up: { emoji: "☝️", label: "throw a frisbee, brag on …/news",
                  cmd: `throw the frisbee and then brag about it on topic ${NEWS}` },
-  ILoveYou:    { emoji: "🤟", label: "play violin (random piece), brag on …/news",
+  ILoveYou:    { emoji: "🤟", label: "play violin (Tchaikovsky), brag on …/news",
                  cmd: `play the violin and then brag about it on topic ${NEWS}` },
   Closed_Fist: { emoji: "✊", label: "stop (skips the LLM)", cmd: "/stop" },
 };
