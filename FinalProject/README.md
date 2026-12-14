@@ -148,10 +148,12 @@ The hardware, all on the UNO Q's microcontroller (wiring is in the header of [ma
 - **Gyro:** an MPU-6050 in the back of the head, on its own I2C bus (A4/A5).
 - **Chest screen:** a 1.3" SH1106 OLED showing Chris's face or his words. The LED matrix shows them too.
 
-**The servos are continuous-rotation (M5Stack 360°).** A pulse sets speed, not angle, so nothing in the servo stops a limb at the wall. The sketch sets the limits instead:
-- **Arms and legs, dead reckoning.** Calibration times how long each limb takes, at a fixed speed, to go from *home* (hanging down) to *top* (just short of the wall), and back down. A limb's position is its run time divided by that time, and its target is always clamped to home..top.
-- **Head, closed loop.** The gyro's yaw says where the head really points, and calibration records its left and right limits. If the head turns the wrong way or stops getting closer to its target (for example, the battery is off), it stops and reports a fault.
-- **Off when still.** A servo that has reached its target gets no pulses at all (PCA9685 full-off), so it can't creep. A servo that isn't calibrated never moves on its own.
+**Each servo can be a 180° SG90 or a 360° continuous servo** (M5Stack 360°); you pick which on the calibration page.
+- **180° servos** go to an angle. Calibration records the pulse at each end of the safe range (arms and legs: home and top; head: left, center and right), and every target is mapped between them.
+- **360° servos** are harder. A pulse sets speed, not angle, so nothing in the servo stops a limb at the wall. The sketch sets the limits instead:
+  - **Arms and legs, dead reckoning.** Calibration times how long each limb takes, at a fixed speed, to go from *home* (hanging down) to *top* (just short of the wall), and back down. A limb's position is its run time divided by that time, and its target is always clamped to home..top.
+  - **Head, closed loop.** The gyro's yaw says where the head really points, and calibration records its left and right limits. If the head turns the wrong way or stops getting closer to its target (for example, the battery is off), it stops and reports a fault.
+  - **Off when still.** A servo that has reached its target gets no pulses at all (PCA9685 full-off), so it can't creep. A servo that isn't calibrated never moves on its own.
 
 **Calibrating:** deploy the app, then open `web/calib.html` (served the same way as the puppet page, at `http://localhost:8000/calib.html`). Each servo has hold-to-run − / + buttons and step-by-step instructions. Press **Save calibration** at the end. The calibration lives on the board in `/app/servo_calib.json` (redeploying keeps it), with a backup copy retained on MQTT at `ME193/q/anne/calib/saved`. While the page is open, poses don't move the servos; press **Done** to hand control back.
 

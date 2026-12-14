@@ -14,7 +14,13 @@
 //   PCA9685 (0x45, found automatically): ch0 head, ch1 left arm, ch2 right arm,
 //                                        ch3 left leg, ch4 right leg
 //
-// THE SERVOS ARE CONTINUOUS (M5Stack 360). A pulse sets speed and direction, not an
+// Each servo is one of two types, chosen per servo on web/calib.html:
+//
+// 180 (positional, SG90): a pulse sets an angle. Calibration records the pulse at each
+// end of the safe range (limbs: home and top; head: left, center, right), and every
+// target is mapped inside them. Moves are ramped at POS_RATE_US_PER_S.
+//
+// 360 (continuous, M5Stack 360): a pulse sets speed and direction, not an
 // angle, so nothing in the servo stops it at the wall. Limits come from software:
 //   - Arms and legs: dead reckoning. Calibration records how many ms each limb takes
 //     to go from "home" (hanging down) to "top" (just short of the wall) and back, at
@@ -38,7 +44,10 @@
 //                                    head: "at a limit now", recorded as left or right
 //   spin(ch, us, ms)                 raw pulse for at most 3 s (trim test)
 //   set_trim(ch, us), set_reverse(ch, on), set_speed(us), set_gyro_sign(s)
-//   set_config("ch,stopUs,sign,tPos,tNeg,lo,hi")   load saved calibration
+//   set_type(ch, positional)         1 = 180 servo, 0 = 360 servo (clears its calibration)
+//   set_config("ch,stopUs,sign,tPos,tNeg,lo,hi,type,mid,aLo,aHi")   load saved calibration
+//                                    (180 servos: lo/hi/mid are pulses in us, aLo/aHi the
+//                                    head's angles at lo/hi)
 //   stop_all()                       everything off, targets = where they are
 //   get_state()                      JSON with positions, calibration and sensors
 //   show_text(text), set_face(n), busy()   LED matrix + chest screen
@@ -48,6 +57,7 @@
 #include <Wire.h>
 #include <math.h>
 #include <stdlib.h>
+#include "servo5.h"
 
 using Bus = decltype(Wire);
 #define MPU_BUS Wire2
@@ -372,28 +382,13 @@ const float HEAD_STOP_DEG = 2.5;         // head: close enough, stop
 const float HEAD_START_DEG = 5;          // head: this far off target, move again
 const float HEAD_US_PER_DEG = 4;         // head slows down as it gets close
 const int HEAD_MIN_US = 50;              // slower than this and the servo may not turn at all
+const float POS_RATE_US_PER_S = 2000;    // 180 servos: fastest pulse change (~180 deg/s)
+const float POS_JOG_US_PER_S = 250;      // 180 servos: jog speed (~22 deg/s), slow near walls
+const float SG90_DEG_PER_US = 0.09;      // 180 servos: nominal, used for the head without a gyro
 
-struct Servo5 {
-  // calibration
-  int stopUs = 1500;     // pulse at which this servo stands still (trim)
-  int sign = 1;          // -1 if a pulse above stopUs turns it the "minus" way
-  float tPos = 0;        // limbs: ms from home to top at speedUs (0 = not measured)
-  float tNeg = 0;        // limbs: ms from top back to home
-  float lo = 0, hi = 1;  // limbs: 0 (home) .. 1 (top); head: limits in degrees
-  bool homed = false;
-  // live
-  float pos = 0;         // limbs: dead-reckoned 0..1; head: degrees from the gyro
-  float target = 0;
-  int dir = 0;           // what it did over the last 10 ms: -1, 0 (still or a test spin), +1
-  bool tracking = false; // dir comes from moving to the target (not a jog)
-  bool hold = true;      // after a jog or a mark, stay put until the next set_targets
-  int outUs = -1;        // pulse the PCA9685 is sending (0 = off, -1 = unknown)
-  unsigned long driveStart = 0;
-  int jogDir = 0; unsigned long jogUntil = 0;
-  int spinUs = 0; unsigned long spinUntil = 0;
-  float runPlus = 0, runMinus = 0;       // ms driven + and - since the last mark
-  char mark = '-';                       // last mark: H(ome), T(op) or -
-};
+// struct Servo5 is in servo5.h: the Arduino builder writes function prototypes above
+// everything in this file, so a type used in a function's parameters must come from a header.
+
 Servo5 sv[NSERVO];
 int speedUs = 150;                       // offset from stopUs used for all calibrated moves
 int gyroSign = -1;                       // MPU mounted z DOWN (2026-12-13), so turning to your right
@@ -406,7 +401,48 @@ bool headFault = false;
 
 bool limbReady(const Servo5 &s) { return s.homed && s.tPos > 0 && s.tNeg > 0 && s.hi > s.lo; }
 bool headReady() { const Servo5 &s = sv[HEAD_CH]; return mpuReady && s.homed && s.hi - s.lo > 5 && !headFault; }
-bool ready(int ch) { return ch == HEAD_CH ? headReady() : limbReady(sv[ch]); }
+bool posReady(int ch) {
+  const Servo5 &s = sv[ch];
+  if (ch == HEAD_CH) return (s.marks & 7) == 7;
+  return (s.marks & 3) == 3 && fabsf(s.hi - s.lo) >= 40;
+}
+bool ready(int ch) {
+  if (sv[ch].positional) return posReady(ch);
+  return ch == HEAD_CH ? headReady() : limbReady(sv[ch]);
+}
+
+// 180 servos: the pulse for the current target.
+float goalPulse(int ch) {
+  const Servo5 &s = sv[ch];
+  if (ch != HEAD_CH) return s.lo + constrain(s.target, 0.0f, 1.0f) * (s.hi - s.lo);
+  float deg = s.target;
+  if (deg >= 0) return s.aHi > 0 ? s.mid + (s.hi - s.mid) * fminf(deg / s.aHi, 1) : s.mid;
+  return s.aLo < 0 ? s.mid + (s.lo - s.mid) * fminf(deg / s.aLo, 1) : s.mid;
+}
+
+int pulseCount(int us) { return us > 0 ? (int)((uint32_t)us * 4096 / 20000) : -1; }
+
+void positionalTick(int i, unsigned long now, float dt) {
+  Servo5 &s = sv[i];
+  bool ok = posReady(i);
+  if (s.jogDir) {
+    if ((long)(now - s.jogUntil) < 0) {
+      if (s.cur <= 0) s.cur = s.stopUs;  // first press: wake at the middle of the servo's range
+      else s.cur += s.sign * s.jogDir * POS_JOG_US_PER_S * dt / 1000;
+      s.cur = constrain(s.cur, 500.0f, 2500.0f);
+    } else { s.jogDir = 0; s.hold = true; }
+  } else if (!s.hold && ok) {
+    float goal = goalPulse(i), step = POS_RATE_US_PER_S * dt / 1000;
+    if (s.cur <= 0 || fabsf(goal - s.cur) <= step) s.cur = goal;   // first target after start:
+    else s.cur += goal > s.cur ? step : -step;                     // Chris is resting there already
+  }
+  s.moving = s.jogDir != 0 || (!s.hold && ok && s.cur > 0 && fabsf(goalPulse(i) - s.cur) > 0.5f);
+  if (i != HEAD_CH && s.hi != s.lo && s.cur > 0) s.pos = (s.cur - s.lo) / (s.hi - s.lo);
+  int us = s.cur > 0 ? (int)lroundf(s.cur) : 0;
+  if (hasPca && pulseCount(us) != pulseCount(s.outUs)) {   // only write when the PCA9685's step changes
+    if (pcaWrite(i, us)) s.outUs = us; else s.outUs = -1;
+  }
+}
 
 void setFault(const char *msg) { strncpy(fault, msg, sizeof(fault) - 1); fault[sizeof(fault) - 1] = 0; }
 
@@ -447,6 +483,7 @@ int trackHead(Servo5 &s, unsigned long now, int &dir) {
 void controlTick(unsigned long now, float dt) {
   for (int i = 0; i < NSERVO; i++) {
     Servo5 &s = sv[i];
+    if (s.positional) { positionalTick(i, now, dt); continue; }
     // dead reckoning (limbs): integrate what was driven over the last tick
     if (s.dir > 0) { s.runPlus += dt; if (i != HEAD_CH && s.tPos > 0) s.pos += (s.hi - s.lo) * dt / s.tPos; }
     if (s.dir < 0) { s.runMinus += dt; if (i != HEAD_CH && s.tNeg > 0) s.pos -= (s.hi - s.lo) * dt / s.tNeg; }
@@ -477,13 +514,14 @@ void controlTick(unsigned long now, float dt) {
     }
     s.dir = dir;
     s.tracking = tracking && dir != 0;
+    s.moving = us > 0;
     if (hasPca && us != s.outUs) {
       if (pcaWrite(i, us)) s.outUs = us; else s.outUs = -1;   // retry next tick if the write failed
     }
   }
 }
 
-bool anyMoving() { for (int i = 0; i < NSERVO; i++) if (sv[i].outUs > 0) return true; return false; }
+bool anyMoving() { for (int i = 0; i < NSERVO; i++) if (sv[i].moving) return true; return false; }
 
 // ======================================================= Bridge commands ====
 // Parse up to n comma-separated numbers.
@@ -522,6 +560,13 @@ void jog(int ch, int dir) {
 int mark_home(int ch) {                  // 1 = ok, 2 = ok and measured the time down
   if (!validCh(ch)) return 0;
   Servo5 &s = sv[ch];
+  if (s.positional) {
+    if (s.cur <= 0) return 0;            // never moved: jog it first
+    if (ch == HEAD_CH) { s.mid = s.cur; s.marks = 1; s.pos = 0; s.target = 0; headFault = false; fault[0] = 0; }
+    else { s.lo = s.cur; s.marks |= 1; s.target = 0; }
+    s.hold = true; s.homed = true;
+    return 1;
+  }
   int result = 1;
   if (ch == HEAD_CH) {
     s.pos = 0; headFault = false; fault[0] = 0;
@@ -538,6 +583,21 @@ int mark_home(int ch) {                  // 1 = ok, 2 = ok and measured the time
 int mark_top(int ch) {                   // limbs: 2 = measured; head: 3 = right, 4 = left; 0 = not taken
   if (!validCh(ch)) return 0;
   Servo5 &s = sv[ch];
+  if (s.positional) {
+    if (!(s.marks & 1) || s.cur <= 0) return 0;
+    s.hold = true;
+    if (ch != HEAD_CH) {
+      if (fabsf(s.cur - s.lo) < 40) return 0;
+      s.hi = s.cur; s.marks |= 2; s.target = 1;
+      return 2;
+    }
+    float side = (s.cur - s.mid) * s.sign;           // which side, from the pulse (gyro-independent)
+    if (fabsf(side) < 30) return 0;
+    float deg = mpuReady && fabsf(s.pos) > 3 ? fabsf(s.pos) : fabsf(side) * SG90_DEG_PER_US;
+    if (side > 0) { s.hi = s.cur; s.aHi = deg; s.marks |= 2; s.target = deg; return 3; }
+    s.lo = s.cur; s.aLo = -deg; s.marks |= 4; s.target = -deg;
+    return 4;
+  }
   if (ch == HEAD_CH) {
     if (!s.homed) return 0;
     s.target = s.pos; s.hold = true;
@@ -554,7 +614,7 @@ int mark_top(int ch) {                   // limbs: 2 = measured; head: 3 = right
 }
 
 void spin(int ch, int us, int ms) {
-  if (!validCh(ch)) return;
+  if (!validCh(ch) || sv[ch].positional) return;
   sv[ch].jogDir = 0;
   sv[ch].spinUs = constrain(us, 1000, 2000);
   sv[ch].spinUntil = millis() + constrain(ms, 0, SPIN_MAX_MS);
@@ -565,15 +625,33 @@ void set_reverse(int ch, int on) { if (validCh(ch)) { sv[ch].sign = on ? -1 : 1;
 void set_speed(int us) { speedUs = constrain(us, 40, 500); }
 void set_gyro_sign(int s) { gyroSign = s < 0 ? -1 : 1; headFault = false; }
 
+void set_type(int ch, int positional) {
+  if (!validCh(ch)) return;
+  Servo5 &s = sv[ch];
+  s.positional = positional != 0;
+  s.marks = 0; s.homed = false; s.tPos = s.tNeg = 0; s.mark = '-';
+  s.lo = 0; s.hi = ch == HEAD_CH ? 0 : 1; s.mid = 1500; s.aLo = s.aHi = 0;
+  s.cur = 0; s.jogDir = 0; s.spinUntil = 0; s.hold = true; s.dir = 0; s.tracking = false;
+  s.pos = ch == HEAD_CH ? s.pos : 0; s.target = s.pos;
+  if (hasPca) { pcaWrite(ch, 0); s.outUs = 0; }   // limp until it is jogged
+}
+
 void set_config(String csv) {
-  float v[7];
-  if (parseCsv(csv, v, 7) != 7) return;
+  float v[11];
+  int n = parseCsv(csv, v, 11);
+  if (n != 7 && n != 11) return;
   int ch = (int)v[0];
   if (!validCh(ch)) return;
   Servo5 &s = sv[ch];
   s.stopUs = constrain((int)v[1], 1300, 1700);
   s.sign = v[2] < 0 ? -1 : 1;
   s.tPos = v[3]; s.tNeg = v[4]; s.lo = v[5]; s.hi = v[6];
+  s.positional = n == 11 && v[7] > 0;
+  if (s.positional) {
+    s.mid = v[8]; s.aLo = v[9]; s.aHi = v[10];
+    s.marks = ch == HEAD_CH ? 7 : 3;
+    s.cur = 0;                           // no pulses until the first target
+  }
   // After a restart Chris is assumed to be resting: limbs at home, head facing forward
   // (the gyro's zero is wherever the head pointed when the sketch started).
   s.homed = true;
@@ -586,6 +664,8 @@ void stop_all() {
   for (int i = 0; i < NSERVO; i++) {
     Servo5 &s = sv[i];
     s.jogDir = 0; s.spinUntil = 0; s.target = s.pos; s.dir = 0; s.tracking = false; s.hold = true;
+    s.moving = false;
+    if (s.positional) continue;          // a 180 servo stops by holding its current angle
     if (hasPca) { pcaWrite(i, 0); s.outUs = 0; }
   }
 }
@@ -619,8 +699,9 @@ String get_state() {
   o.add(",\"az\":"); o.flt(az, 2);
   o.add(",\"gz\":"); o.flt(gyroSign * (gzRaw - gzBias), 1);
   o.add(",\"fault\":\""); o.add(fault); o.add("\"");
-  const char *keys[] = {"pos", "tgt", "us", "stop", "sign", "tp", "tn", "lo", "hi", "home", "rdy", "run"};
-  for (int k = 0; k < 12; k++) {
+  const char *keys[] = {"pos", "tgt", "us", "stop", "sign", "tp", "tn", "lo", "hi", "home", "rdy", "run",
+                        "typ", "mid", "alo", "ahi", "mk"};
+  for (int k = 0; k < 17; k++) {
     o.add(",\""); o.add(keys[k]); o.add("\":[");
     for (int i = 0; i < NSERVO; i++) {
       Servo5 &s = sv[i];
@@ -638,6 +719,11 @@ String get_state() {
         case 9: o.num(s.homed); break;
         case 10: o.num(ready(i)); break;
         case 11: o.num(lroundf(s.runPlus - s.runMinus)); break;
+        case 12: o.num(s.positional); break;
+        case 13: o.num(lroundf(s.mid)); break;
+        case 14: o.flt(s.aLo, 1); break;
+        case 15: o.flt(s.aHi, 1); break;
+        case 16: o.num(s.marks); break;
       }
     }
     o.add("]");
@@ -680,6 +766,7 @@ void setup() {
   Bridge.provide_safe("set_speed", set_speed);
   Bridge.provide_safe("set_gyro_sign", set_gyro_sign);
   Bridge.provide_safe("set_config", set_config);
+  Bridge.provide_safe("set_type", set_type);
   Bridge.provide_safe("stop_all", stop_all);
   Bridge.provide_safe("get_state", get_state);
   Bridge.provide_safe("show_text", show_text);
@@ -723,7 +810,7 @@ void loop() {
         float rate = gzRaw - gzBias;
         sv[HEAD_CH].pos += gyroSign * rate * dt;
         // While the head servo is off and the head is still, slowly learn the gyro's drift.
-        if (sv[HEAD_CH].outUs > 0 || fabsf(rate) > 1.5f) lastStill = now;
+        if (sv[HEAD_CH].moving || fabsf(rate) > 1.5f) lastStill = now;
         else if (now - lastStill > 1000) gzBias += 0.0005f * rate;
       } else if (mpuFailRun > 20) {
         mpuReady = false;                // head stops; the 5 s check wakes the MPU again

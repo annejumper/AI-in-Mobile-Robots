@@ -243,7 +243,9 @@ def load_calib():
     for ch, name in enumerate(SERVOS):
         c = cal.get("servos", {}).get(name)
         if c:
-            bridge_call("set_config", f"{ch},{c['stop']},{c['sign']},{c['t_pos']},{c['t_neg']},{c['lo']},{c['hi']}")
+            typ = 1 if c.get("type") == "180" else 0
+            bridge_call("set_config", f"{ch},{c['stop']},{c['sign']},{c['t_pos']},{c['t_neg']},{c['lo']},{c['hi']},"
+                                      f"{typ},{c.get('mid', 1500)},{c.get('a_lo', 0)},{c.get('a_hi', 0)}")
     log(f"servo calibration loaded from {CALIB_FILE}")
     return True
 
@@ -253,8 +255,10 @@ def save_calib():
     if not st:
         return "no answer from the sketch, nothing saved"
     cal = {"speed": st["spd"], "gyro_sign": st["gs"], "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
-           "servos": {name: {"stop": st["stop"][i], "sign": st["sign"][i], "t_pos": st["tp"][i],
-                             "t_neg": st["tn"][i], "lo": st["lo"][i], "hi": st["hi"][i]}
+           "servos": {name: {"type": "180" if st["typ"][i] else "360",
+                             "stop": st["stop"][i], "sign": st["sign"][i], "t_pos": st["tp"][i],
+                             "t_neg": st["tn"][i], "lo": st["lo"][i], "hi": st["hi"][i],
+                             "mid": st["mid"][i], "a_lo": st["alo"][i], "a_hi": st["ahi"][i]}
                       for i, name in enumerate(SERVOS)}}
     with open(CALIB_FILE, "w") as f:
         json.dump(cal, f, indent=1)
@@ -322,14 +326,24 @@ def handle_calib(text):
         bridge_call("jog", ch, int(m.get("dir", 0)))
     elif cmd == "home":
         r = bridge_call("mark_home", ch)
-        calib_reply({1: f"{name}: home set here" if ch else "head: center set here",
-                     2: f"{name}: home set, and the time down measured"}.get(r, f"{name}: no answer"))
+        calib_reply({1: f"{name}: home set here" if ch else "head: center set here (set both limits again)",
+                     2: f"{name}: home set, and the time down measured"}.get(
+            r, f"{name}: not taken. Move it with - / + first"))
     elif cmd == "top":
         r = bridge_call("mark_top", ch)
-        calib_reply({2: f"{name}: top set, time up measured. Now hold - back down to home and press Home.",
+        st = hw["state"] or {}
+        positional = bool(st.get("typ", [0] * 5)[ch])
+        calib_reply({2: f"{name}: top set" + ("" if positional else
+                        ", time up measured. Now hold - back down to home and press Home."),
                      3: "head: right limit set", 4: "head: left limit set"}.get(
-            r, "head: set the center first, then turn more than 3 degrees" if ch == 0 else
-               f"{name}: not taken. Press Home at the bottom first, then hold + for at least 0.2 s"))
+            r, "head: set the center first, then turn it further from center" if ch == 0 else
+               f"{name}: not taken. Press Home at the bottom first, then move it further up"))
+    elif cmd == "type":
+        positional = bool(m.get("positional"))
+        bridge_call("set_type", ch, 1 if positional else 0)
+        calib_reply(f"{name}: now a {'180 (SG90)' if positional else '360 (continuous)'} servo, "
+                    "calibration cleared. Its first - / + press moves it to the middle of its range."
+                    if positional else f"{name}: now a 360 (continuous) servo, calibration cleared.")
     elif cmd == "trim":
         bridge_call("set_trim", ch, int(m["us"]))
     elif cmd == "test_stop":
