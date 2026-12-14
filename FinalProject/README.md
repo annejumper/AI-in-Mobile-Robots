@@ -37,7 +37,7 @@ These commands are handled without the LLM, so they're instant:
 - `/stop` abandons the current plan and clears the queue.
 - `/model small` or `/model big` switches models.
 
-**Props.** `throw_frisbee` and `play_violin` tell the page to put a prop in Chris's hand (`{"t":"prop","prop":"violin","action":"hold"}` on `ME193/q/anne/puppet`). When the frisbee is let go, it sails off across the valley. While the violin plays, the laptop plays a ländler: your own recording if there's a `web/laendler.mp3` (it's gitignored, so it stays off GitHub), otherwise an original ländler that the page synthesizes through Web Audio. Chris's chest screen and the LED matrix show a violin while he plays.
+**Props.** `throw_frisbee` and `play_violin` tell the page to put a prop in Chris's hand (`{"t":"prop","prop":"violin","action":"hold"}` on `ME193/q/anne/puppet`). When the frisbee is let go, it sails off across the valley. While the violin plays, the laptop plays about 25 s of a recording from `web/music/` (gitignored, so they stay off GitHub): *Swan Lake*, the Ländler, or Tchaikovsky No. 3. A word in the command picks the piece ("play Swan Lake on your violin"); otherwise it's random. If a file is missing, the page synthesizes an original ländler through Web Audio instead. Chris's chest screen and the LED matrix show a violin while he plays.
 
 **Sass.** The prompt says Chris "talks like a cheeky diva" whenever he writes his own words: messages you didn't spell out ("brag about it on topic fred") and refusal reasons. Text you dictate is still copied exactly, so "message I am done" sends "I am done". Reports get a canned quip from code after the value ("CPU 62.4 C. Still cooler than you."), so the number always comes first.
 
@@ -137,7 +137,7 @@ The model files and llama.cpp aren't in git, because they're too big. They live 
 ```sh
 cd FinalProject/web && python3 -m http.server 8000      # then open http://localhost:8000
 ```
-Click **Start camera** and hold up one or two hands. Lift a finger to pull its string; relax it and the limb drops. Tilt your hand to turn his head. Hold a hand sign to send a command (see [Hand signs](#hand-signs)). Turn the laptop sound up for the violin, and put a recording at `web/laendler.mp3` if you want that instead of the synthesized tune. To use a real photo of Chris's face, put a `chris.png` next to `index.html`.
+Click **Start camera** and hold up one or two hands. Lift a finger to pull its string; relax it and the limb drops. Tilt your hand to turn his head. Hold a hand sign to send a command (see [Hand signs](#hand-signs)). Turn the laptop sound up for the violin. The recordings go in `web/music/` (see `PIECES` in `marionette/python/main.py`). To use a real photo of Chris's face, put a `chris.png` next to `index.html`.
 
 **From a terminal:** `python3 tools/mqtt_cli.py "wave and tell me your yaw"` (needs `pip install paho-mqtt`).
 

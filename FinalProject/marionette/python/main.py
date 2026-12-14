@@ -135,6 +135,29 @@ GESTURES = {
 }
 # gesture -> (prop the puppet holds, keyframe index after which the prop is released)
 PROPS = {"throw_frisbee": ("frisbee", 2), "play_violin": ("violin", None)}
+# What Chris plays on the violin: recordings in web/music/ (gitignored), played by the
+# page on the laptop. A word in the command picks one (checked in this order), else random.
+VIOLIN_SECONDS = 25                     # how long he plays before fading out
+PIECES = [
+    {"file": "music/swanlake.mp3", "start": 0, "words": ["swan"]},
+    {"file": "music/laendler.mp3", "start": 0, "words": ["laendler", "ländler", "landler", "sound of music"]},
+    {"file": "music/TchaikovskyNo3.mp3", "start": 0, "words": ["tchaikovsky", "no. 3", "no 3", "number 3", "third"]},
+]
+
+
+def pick_piece(command):
+    low = (command or "").lower()
+    for piece in PIECES:
+        if any(w in low for w in piece["words"]):
+            return piece
+    return random.choice(PIECES)
+
+
+def violin_frames(seconds):
+    """Bow for `seconds`: the play_violin keyframes with as many bow strokes as fit."""
+    intro, bows, outro = GESTURES["play_violin"][0], GESTURES["play_violin"][1:3], GESTURES["play_violin"][-2:]
+    strokes = max(1, round(seconds * 1000 / sum(ms for ms, _ in bows)))
+    return [intro] + bows * strokes + outro
 PART_JOINTS = {"left_arm": ["left_arm"], "right_arm": ["right_arm"], "both_arms": ["left_arm", "right_arm"],
                "left_leg": ["left_leg"], "right_leg": ["right_leg"]}
 ARM_POS = {"up": 170, "middle": 90, "down": 10}
@@ -717,12 +740,18 @@ def run_step(i, n, step):
     if skill == "gesture":
         name = step.get("name")
         prop, release = PROPS.get(name, (None, None))
+        frames = GESTURES.get(name, [])
+        hold = {"t": "prop", "prop": prop, "action": "hold", "src": "llm"}
+        if prop == "violin":
+            piece = pick_piece(state["last_command"])
+            hold.update(music=piece["file"], start=piece["start"])
+            frames = violin_frames(VIOLIN_SECONDS)
         if prop:
-            publish(T_PUPPET, {"t": "prop", "prop": prop, "action": "hold", "src": "llm"})
+            publish(T_PUPPET, hold)
         if prop == "violin":            # a violin on the chest screen and LED matrix while he plays
             bridge_call("set_face", FACE_IDS["violin"])
         try:
-            for i, (ms, joints) in enumerate(GESTURES.get(name, [])):
+            for i, (ms, joints) in enumerate(frames):
                 if stop_event.is_set():
                     break
                 move(ms, joints)
@@ -733,7 +762,7 @@ def run_step(i, n, step):
                 publish(T_PUPPET, {"t": "prop", "prop": None, "src": "llm"})
             if prop == "violin":
                 bridge_call("set_face", FACE_IDS.get(face, 7))
-        return f"did {name}"
+        return f"did {name}" + (f" ({hold['music']})" if prop == "violin" else "")
     if skill == "turn_head":
         move(500, {"head": step.get("angle", 0)})
         return f"head at {round(pose['head'])} deg"
