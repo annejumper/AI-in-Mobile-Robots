@@ -4,7 +4,7 @@
 
 1. Power the UNO Q. At school it joins **Tufts_Robot** Wi-Fi by itself and connects straight to `test.mosquitto.org`.
    - If MQTT doesn't connect (the board's status never shows up), plug the board into the laptop and run `FinalProject/tools/usb_mqtt.sh` in a terminal. The board then uses the laptop's internet.
-2. Chris starts by himself when the board powers up and is ready about 15 s later. The LED matrix shows "thinking" eyes and then a calm face when it's ready.
+2. Chris starts by himself when the board powers up and is ready about 1.5 min later. The LED matrix shows "thinking" eyes and then a calm face when it's ready.
    - If he isn't running: `python ~/AI_in_mobile_robots/tools/deploy.py FinalProject/marionette/python/main.py`.
 3. On the laptop, open the page the board serves:
    - Over Wi-Fi (laptop on the same network as the board): <https://chrisbust.local:8443>. The first time, click **Advanced → Proceed** past the certificate warning.

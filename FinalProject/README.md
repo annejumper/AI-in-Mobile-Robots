@@ -127,7 +127,7 @@ Accuracy on 24 test commands (18 the doll can do, 6 it should refuse); v4 and v5
 ```sh
 python ~/AI_in_mobile_robotics/tools/deploy.py FinalProject/marionette/python/main.py
 ```
-Chris is the board's default app, so he starts by himself when the board powers up. He's ready about 15 s later: the first start after a prompt change reads the system prompt (about 3.5 min) and saves the model's state to `llm_cache/` on the board; later starts load that file instead.
+Chris is the board's default app, so he starts by himself when the board powers up. He's ready about 1.5 min after power-up, or about 15 s after an app restart: the first start after a prompt change reads the system prompt (about 3.5 min) and saves the model's state to `llm_cache/` on the board; later starts load that file instead.
 
 For a Python-only change there's no need for a full deploy, which re-uploads the sketch and can freeze the MPU-6050's I2C bus. Instead: `adb push` the file into `/home/arduino/ArduinoApps/marionette/python/` and run `docker restart marionette-main-1` on the board.
 The model files and llama.cpp aren't in git, because they're too big. They live on the board in `/home/arduino/ArduinoApps/marionette/{models,bin}`. To set up a new board:
