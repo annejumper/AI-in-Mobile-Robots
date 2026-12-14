@@ -49,6 +49,9 @@
 //                                    (180 servos: lo/hi/mid are pulses in us, aLo/aHi the
 //                                    head's angles at lo/hi)
 //   stop_all()                       everything off, targets = where they are
+//   pause_imu(s)                     no MPU reads for s seconds: call before a redeploy, so the
+//                                    MCU isn't reset mid-read (that leaves the MPU holding SDA
+//                                    low and the next sketch start freezes)
 //   get_state()                      JSON with positions, calibration and sensors
 //   show_text(text), set_face(n), busy()   LED matrix + chest screen
 #include <Arduino_RouterBridge.h>
@@ -141,7 +144,17 @@ const char *FACES[][ROWS] = {
     "...#######...",
     ".............",
     "............."},
+  {  // 8 violin (while he plays; the chest screen draws a bigger one)
+    "...........##",
+    "..........##.",
+    ".........#...",
+    "..##....#....",
+    ".####..#.....",
+    "#######......",
+    ".#####.......",
+    "..###........"},
 };
+const int FACE_VIOLIN = 8;
 const int NUM_FACES = sizeof(FACES) / sizeof(FACES[0]);
 
 // =================================================================== I2C ====
@@ -248,7 +261,24 @@ class Oled : public ArduinoGraphics {
     if (r | g | b) buf[y >> 3][x] |= (1 << (y & 7));
     else buf[y >> 3][x] &= ~(1 << (y & 7));
   }
-  void fill(int x, int y, int w, int h) { for (int i = 0; i < w; i++) for (int j = 0; j < h; j++) set(x + i, y + j, 1, 1, 1); }
+  void fill(int x, int y, int w, int h, bool on = true) {
+    for (int i = 0; i < w; i++) for (int j = 0; j < h; j++) set(x + i, y + j, on, on, on);
+  }
+  void blob(int cx, int cy, int rx, int ry, bool on = true) {   // filled ellipse
+    for (int y = -ry; y <= ry; y++)
+      for (int x = -rx; x <= rx; x++)
+        if ((long)x * x * ry * ry + (long)y * y * rx * rx <= (long)rx * rx * ry * ry) set(cx + x, cy + y, on, on, on);
+  }
+  void seg(int x0, int y0, int x1, int y1, bool on = true) {    // 1-px line (Bresenham)
+    int dx = abs(x1 - x0), dy = -abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
+    for (;;) {
+      set(x0, y0, on, on, on);
+      if (x0 == x1 && y0 == y1) break;
+      int e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+  }
   void sendChunk(int page, int chunk) {  // chunk 0..7: 16 columns each
     if (chunk == 0) { cmd(0xB0 | page); cmd(0x00 | (colOffset & 0x0F)); cmd(0x10 | (colOffset >> 4)); }
     Wire.beginTransmission(addr);
@@ -290,6 +320,34 @@ void oledDrawFace(int n) {
   for (int r = 0; r < ROWS; r++)
     for (int c = 0; c < COLS; c++)
       if (FACES[n][r][c] == '#') oled.fill(12 + c * 8, r * 8, 7, 7);
+  oledDirty = true;
+}
+
+// A violin lying on its side with the bow over it, for while Chris plays.
+void oledDrawViolin() {
+  memset(oled.buf, 0, sizeof(oled.buf));
+  oled.blob(26, 38, 17, 21);             // lower bout
+  oled.blob(56, 38, 13, 16);             // upper bout
+  oled.blob(41, 38, 9, 12);              // waist
+  oled.blob(41, 21, 6, 5, false);        // C-bout cut-outs
+  oled.blob(41, 55, 6, 5, false);
+  for (int k = 0; k < 2; k++) {          // f-holes
+    int y = k ? 45 : 31;
+    oled.seg(34, y, 47, y + (k ? -1 : 1), false);
+    oled.fill(33, y - 1, 2, 2, false); oled.fill(47, y - 1 + (k ? -1 : 1), 2, 2, false);
+  }
+  oled.fill(38, 34, 2, 9, false);        // bridge
+  oled.fill(8, 37, 12, 3, false);        // tailpiece
+  oled.fill(46, 36, 22, 5, false);       // black fingerboard over the body
+  oled.fill(68, 36, 36, 5);              // neck
+  oled.fill(104, 34, 10, 9);             // pegbox
+  oled.blob(118, 38, 5, 6);              // scroll
+  oled.fill(117, 37, 2, 2, false);
+  for (int x : {106, 111}) { oled.fill(x, 29, 2, 5); oled.fill(x, 43, 2, 5); }   // pegs
+  oled.seg(4, 2, 127, 16);               // bow: stick
+  oled.seg(4, 3, 127, 17);
+  oled.seg(8, 6, 124, 19);               // and hair
+  oled.fill(4, 1, 6, 7);                 // frog
   oledDirty = true;
 }
 
@@ -368,7 +426,7 @@ void matrixPump(unsigned long now) {
   if (wantedFace != shownFace) {
     shownFace = wantedFace;
     matrixDrawFace(shownFace);
-    if (hasOled) oledDrawFace(shownFace);
+    if (hasOled) { if (shownFace == FACE_VIOLIN) oledDrawViolin(); else oledDrawFace(shownFace); }
   }
 }
 
@@ -400,7 +458,9 @@ unsigned long headBestAt = 0;
 bool headFault = false;
 
 bool limbReady(const Servo5 &s) { return s.homed && s.tPos > 0 && s.tNeg > 0 && s.hi > s.lo; }
-bool headReady() { const Servo5 &s = sv[HEAD_CH]; return mpuReady && s.homed && s.hi - s.lo > 5 && !headFault; }
+unsigned long imuPausedUntil = 0;
+bool imuPaused() { return (long)(millis() - imuPausedUntil) < 0; }
+bool headReady() { const Servo5 &s = sv[HEAD_CH]; return mpuReady && !imuPaused() && s.homed && s.hi - s.lo > 5 && !headFault; }
 bool posReady(int ch) {
   const Servo5 &s = sv[ch];
   if (ch == HEAD_CH) return (s.marks & 7) == 7;
@@ -660,6 +720,8 @@ void set_config(String csv) {
   configured = true;
 }
 
+void pause_imu(int seconds) { imuPausedUntil = millis() + (unsigned long)constrain(seconds, 0, 600) * 1000; }
+
 void stop_all() {
   for (int i = 0; i < NSERVO; i++) {
     Servo5 &s = sv[i];
@@ -767,6 +829,7 @@ void setup() {
   Bridge.provide_safe("set_gyro_sign", set_gyro_sign);
   Bridge.provide_safe("set_config", set_config);
   Bridge.provide_safe("set_type", set_type);
+  Bridge.provide_safe("pause_imu", pause_imu);
   Bridge.provide_safe("stop_all", stop_all);
   Bridge.provide_safe("get_state", get_state);
   Bridge.provide_safe("show_text", show_text);
@@ -799,7 +862,7 @@ void loop() {
   unsigned long now = millis();
 
   // head yaw from the gyro, ~200 Hz
-  if (mpuReady) {
+  if (mpuReady && !imuPaused()) {
     unsigned long t = micros();
     float dt = (t - lastImuUs) / 1e6f;
     if (lastImuUs == 0) { lastImuUs = t; dt = 0; }
@@ -829,9 +892,9 @@ void loop() {
   if (now - lastCheck >= 5000) {
     lastCheck = now;
     if (!hasPca && findPca()) { hasPca = true; pcaBegin(); allServosOff(); for (int i = 0; i < NSERVO; i++) sv[i].outUs = 0; }
-    int pwr = readReg(MPU_ADDR, 0x6B, MPU_BUS);
+    int pwr = imuPaused() ? 0 : readReg(MPU_ADDR, 0x6B, MPU_BUS);
     if (mpuReady && pwr > 0) mpuReady = false;        // it reset, and woke up asleep
-    if (!mpuReady && readReg(MPU_ADDR, 0x75, MPU_BUS) >= 0 && mpuWake()) {
+    if (!mpuReady && !imuPaused() && readReg(MPU_ADDR, 0x75, MPU_BUS) >= 0 && mpuWake()) {
       mpuReady = true; mpuFailRun = 0; lastImuUs = 0;  // keeps the old yaw and bias
     }
   }

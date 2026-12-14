@@ -13,7 +13,7 @@
 ## The 60-second demo
 
 1. **Puppet with your hand.** Hold your hand up: Chris hangs from your fingertips. Curl a finger to pull a string, and tilt your hand to turn his head.
-2. **Hand signs.** Hold ☝️ still for a second: the ring fills, the LLM plans it, Chris throws a frisbee and brags about it on `ME193/q/anne/news`. Hold 🤟: he plays *Swan Lake* on the violin through the laptop speakers. ✊ stops him.
+2. **Hand signs.** Hold ☝️ still for a second: the ring fills, the LLM plans it, Chris throws a frisbee and brags about it on `ME193/q/anne/news`. Hold 🤟: he plays a ländler on the violin through the laptop speakers, with a violin on his chest screen. ✊ stops him.
 3. **Talk to him.** Type *"Type Hi on the LED matrix and then send back on MQTT on topic fred message I am done"*:
    - "Hi" scrolls on the real LED matrix and in the speech bubble.
    - `fred: I am done` appears in the log.

@@ -54,7 +54,7 @@ MODELS = {
 MODEL_FILE = os.path.join(APP_DIR, "model.txt")   # remembers the choice across restarts
 
 FACE_IDS = {"happy": 0, "sad": 1, "surprised": 2, "thinking": 3, "sleepy": 4,
-            "love": 5, "angry": 6, "idle": 7}
+            "love": 5, "angry": 6, "idle": 7, "violin": 8}   # violin: only while he plays
 
 START = time.time()
 state_lock = threading.Lock()
@@ -370,6 +370,9 @@ def handle_calib(text):
             bridge_call("set_targets", ",".join(str(v) for v in t))
     elif cmd == "stop":
         bridge_call("stop_all")
+    elif cmd == "pause_imu":        # before a redeploy (see pause_imu in sketch.ino)
+        bridge_call("pause_imu", int(m.get("s", 60)))
+        calib_reply(f"gyro paused for {int(m.get('s', 60))} s")
     elif cmd == "save":
         calib_reply(save_calib())
     elif cmd == "done":
@@ -716,6 +719,8 @@ def run_step(i, n, step):
         prop, release = PROPS.get(name, (None, None))
         if prop:
             publish(T_PUPPET, {"t": "prop", "prop": prop, "action": "hold", "src": "llm"})
+        if prop == "violin":            # a violin on the chest screen and LED matrix while he plays
+            bridge_call("set_face", FACE_IDS["violin"])
         try:
             for i, (ms, joints) in enumerate(GESTURES.get(name, [])):
                 if stop_event.is_set():
@@ -726,6 +731,8 @@ def run_step(i, n, step):
         finally:
             if prop:
                 publish(T_PUPPET, {"t": "prop", "prop": None, "src": "llm"})
+            if prop == "violin":
+                bridge_call("set_face", FACE_IDS.get(face, 7))
         return f"did {name}"
     if skill == "turn_head":
         move(500, {"head": step.get("angle", 0)})
