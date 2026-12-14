@@ -29,7 +29,7 @@ Chris exists twice: as a virtual puppet drawn in the browser, and as a real susp
 | `face` (LED matrix) | "look sad" |
 | `wait` | "wait 2 seconds" |
 | `send_mqtt` | "…then send back on MQTT on topic fred message I am done" |
-| `report` | "tell me your yaw" → "yaw 0 deg. I look where I please." ; "send your pose on topic X"; "what's your processor temperature?" |
+| `report` | "tell me your yaw" → "yaw 0 deg. I look where I please." ; "send your pose on topic X"; "what's your processor temperature?"; "where are you?" → "I'm in Austria, in the Wilder Kaiser mountains (the Kaisertal valley in Tyrol)"; "what's the best sport?" → "Frisbee. Obviously." (and the violin is the best instrument). The model tends to refuse these last questions, so a guardrail (`ASKS` in `planner.py`) adds the report. |
 | `refuse` | "walk across the room" → "Nope. Walk? Honey, I hang from strings." (and a shrug) |
 
 These commands are handled without the LLM, so they're instant:

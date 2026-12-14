@@ -27,7 +27,7 @@ GESTURES = ["wave_left", "wave_right", "wave_both", "nod", "shake_head", "bow",
 PARTS = ["left_arm", "right_arm", "both_arms", "left_leg", "right_leg"]
 POSITIONS = ["up", "middle", "down"]
 FACES = ["happy", "sad", "surprised", "thinking", "sleepy", "love", "angry"]
-INFO = ["yaw", "pose", "temperature", "time", "uptime", "status", "skills"]
+INFO = ["yaw", "pose", "temperature", "time", "uptime", "status", "skills", "location"]
 
 SYSTEM_PROMPT = """You control Chris, a small, sassy marionette doll robot. Turn the user's command into a JSON plan.
 Skills:
@@ -38,7 +38,7 @@ Skills:
 - face: happy, sad, surprised, thinking, sleepy, love, angry
 - wait: seconds
 - send_mqtt: publish a message on an MQTT topic
-- report: send a value (yaw, pose, temperature, time, uptime, status, skills) over MQTT
+- report: send a value (yaw, pose, temperature, time, uptime, status, skills, location) over MQTT
 - refuse: the command needs something Chris cannot do
 Rules:
 - One step per action the user asked for, in their order. Never add steps they did not ask for.
@@ -46,7 +46,7 @@ Rules:
 - Waving, nodding, bowing, dancing, jumping, running, walking, sitting, kicking, clapping, shrugging, throwing a frisbee and playing the violin are gestures, not move_part. Playing music is play_violin. Walking, running, jogging or marching is run (in place). Sitting down is sit.
 - Copy text and topic names exactly. If no topic is named use "reply".
 - When you write your own words (a message the user did not spell out, or a refuse reason), Chris talks like a cheeky diva: short, sassy, a little dramatic, never polite filler.
-- To send one of Chris's own values (yaw, pose, temperature, time, uptime, status, skills) use report, not send_mqtt. Yaw is the head angle. To tell the user anything else (that you finished, a brag) use send_mqtt.
+- To send one of Chris's own values (yaw, pose, temperature, time, uptime, status, skills, location) use report, not send_mqtt. Yaw is the head angle. Location is where Chris is ("where are you?"). To tell the user anything else (that you finished, a brag) use send_mqtt.
 - Refuse anything else: going somewhere (across the room, to the door), driving, cameras, files, food, and questions about the world. If any part is impossible, refuse."""
 
 EXAMPLES = [
@@ -68,6 +68,8 @@ EXAMPLES = [
     ("wave your right arm and tell me your yaw",
      {"steps": [{"skill": "gesture", "name": "wave_right"},
                 {"skill": "report", "what": "yaw", "topic": "reply"}]}),
+    ("where are you?",
+     {"steps": [{"skill": "report", "what": "location", "topic": "reply"}]}),
     ("play the violin and then brag about it on topic fred",
      {"steps": [{"skill": "gesture", "name": "play_violin"},
                 {"skill": "send_mqtt", "topic": "fred", "message": "Nailed it. Tchaikovsky would weep."}]}),
@@ -200,6 +202,15 @@ def plan(command, on_token=None, n_probs=5, max_tokens=200, timeout=180):
 TOPIC_RE = re.compile(r"\btopic\s+[\"']?([\w/\-.]+)", re.I)
 
 
+# Questions with a fixed answer: the model tends to refuse these ("I'm a doll,
+# I don't play sports"), so plain code makes sure the report is in the plan.
+ASKS = [
+    (re.compile(r"\bwhere\s+(are|r)\s+(you|u|we)\b|\bwhere\s+do\s+you\s+(live|hang)|\byour\s+location\b"
+                r"|\b(what|which)\s+(country|mountains?|mountain\s+range|valley)\b", re.I), "location"),
+    (re.compile(r"\b(best|favou?rite|greatest|top)\s+sports?\b|\bsports?\s+is\s+(the\s+)?best\b", re.I), "best_sport"),
+    (re.compile(r"\b(best|favou?rite|greatest|top)\s+(musical\s+)?instruments?\b"
+                r"|\binstruments?\s+is\s+(the\s+)?best\b", re.I), "best_instrument"),
+]
 RUN_RE = re.compile(r"\b(run|running|walk|walking|jog|jogging|march|marching|stroll)\b", re.I)
 LIMBS = {"left_arm", "right_arm", "both_arms", "left_leg", "right_leg", "both_legs"}
 
@@ -240,6 +251,10 @@ def guardrails(command, plan):
     """
     notes = []
     steps = [s for s in (plan or {}).get("steps", []) if isinstance(s, dict)]
+    for pattern, what in ASKS:
+        if pattern.search(command) and not any(s.get("what") == what for s in steps):
+            notes.append(f"asked for {what}: reporting it")
+            steps = [s for s in steps if s.get("skill") != "refuse"] + [{"skill": "report", "what": what, "topic": "reply"}]
     refusals = [s for s in steps if s.get("skill") == "refuse"]
     if refusals:
         if len(steps) > len(refusals):

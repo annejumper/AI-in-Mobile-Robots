@@ -487,6 +487,9 @@ SASS = {
     "uptime": ["And not one break.", "Never tired, always fabulous."],
     "status": ["Thanks for checking in.", "Living my best string life."],
     "skills": ["Talented, I know."],
+    "best_sport": ["Did you not see my throw?", "Was that a real question?", "Next question, please."],
+    "best_instrument": ["Have you not heard me play?", "Ask Tchaikovsky.", "Was that even a question?"],
+    "location": ["The hills are alive, darling.", "Wish you were here. Mostly.", "Come visit. Bring strudel."],
 }
 
 
@@ -495,6 +498,8 @@ def screen_text(what, value):
     if what == "pose":
         p = json.loads(value)
         return f"head {p['head']} arms {p['left_arm']}/{p['right_arm']} legs {p['left_leg']}/{p['right_leg']}"
+    if what == "location":
+        return "Austria, Wilder Kaiser mountains"
     if what == "skills":
         return f"9 skills, {len(planner.GESTURES)} gestures"
     if what == "status":                  # the state is always "doing" mid-plan: show health instead
@@ -530,6 +535,12 @@ def info_value(what):
     if what == "status":
         s = status_dict()
         return f"{s['state']} {s['detail']}".strip()
+    if what == "best_sport":
+        return "Frisbee. Obviously"
+    if what == "best_instrument":
+        return "The violin. Obviously"
+    if what == "location":               # the page's backdrop: the Kaisertal under the Wilder Kaiser
+        return "I'm in Austria, in the Wilder Kaiser mountains (the Kaisertal valley in Tyrol)"
     if what == "skills":
         return ("show_text, gesture (" + ", ".join(planner.GESTURES) + "), turn_head, move_part, face, "
                 "wait, send_mqtt, report")

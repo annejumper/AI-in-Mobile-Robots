@@ -19,7 +19,7 @@
 3. **Talk to him.** Type *"Type Hi on the LED matrix and then send back on MQTT on topic fred message I am done"*:
    - "Hi" scrolls on the real LED matrix and in the speech bubble.
    - `fred: I am done` appears in the log.
-4. **Ask for information:** *"look left and tell me your yaw on topic fred"*.
+4. **Ask for information:** *"look left and tell me your yaw on topic fred"*. Or *"where are you?"* (Austria, the Wilder Kaiser) and *"what's the best sport?"* (frisbee, obviously).
 5. **Show its limits:** *"make me a sandwich"*. Chris shrugs, looks sad and says "Nope." plus a sassy reason.
 6. **Ask for status:** `/status`.
 
