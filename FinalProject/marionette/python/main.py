@@ -211,6 +211,7 @@ SERVOS = ["head", "left_arm", "right_arm", "left_leg", "right_leg"]
 CALIB_FILE = os.path.join(APP_DIR, "servo_calib.json")
 hw = {"state": None,          # last get_state() from the sketch
       "calib_until": 0.0,     # the calibration page is in control until then
+      "page_until": 0.0,      # the calibration page is open: stream the state to it
       "fault": "", "last_sent": 0.0}
 
 
@@ -292,7 +293,7 @@ def hardware_thread():
     and stream its state to the calibration page while that is open."""
     bridge_call("stop_all")
     while True:
-        calibrating = time.time() < hw["calib_until"]
+        calibrating = time.time() < max(hw["calib_until"], hw["page_until"])
         st = get_hw_state()
         if st:
             if not st["cfg"] and load_calib():    # first start, or the sketch restarted
@@ -321,7 +322,11 @@ def handle_calib(text):
     if not 0 <= ch < len(SERVOS):
         return
     name = SERVOS[ch].replace("_", " ")
-    hw["calib_until"] = time.time() + 120
+    hw["page_until"] = time.time() + 15
+    if cmd == "get":            # the page's keep-alive: show the state, don't take control
+        return
+    if cmd != "done":           # any real calibration action takes the servos from the poses
+        hw["calib_until"] = time.time() + 120
     if cmd == "jog":
         bridge_call("jog", ch, int(m.get("dir", 0)))
     elif cmd == "home":
@@ -426,6 +431,21 @@ SASS = {
     "status": ["Thanks for checking in.", "Living my best string life."],
     "skills": ["Talented, I know."],
 }
+
+
+def screen_text(what, value):
+    """Short version of a report for the screens: the number, not the explanation."""
+    if what == "pose":
+        p = json.loads(value)
+        return f"head {p['head']} arms {p['left_arm']}/{p['right_arm']} legs {p['left_leg']}/{p['right_leg']}"
+    if what == "skills":
+        return "9 skills, 15 gestures"
+    if what == "status":                  # the state is always "doing" mid-plan: show health instead
+        st = hw["state"]
+        if not st:
+            return "status: no servos"
+        return f"status: {st['fault'][:30]}" if st["fault"] else "status: all good"
+    return re.sub(r"\s*\(.*?\)", "", value)[:40]
 
 
 def sassy(what, value):
@@ -726,10 +746,14 @@ def run_step(i, n, step):
         publish(topic, str(step.get("message", "")))
         return f"sent {step.get('message')!r} on {topic}"
     if skill == "report":
+        what = step.get("what")
         topic = resolve_topic(step.get("topic"))
-        value = sassy(step.get("what"), info_value(step.get("what")))
+        raw = info_value(what)
+        value = sassy(what, raw)
         publish(topic, value)
-        return f"reported {value!r} on {topic}"
+        shown = screen_text(what, raw)          # and on the LED matrix + chest screen
+        ok = matrix_text(shown)
+        return f"reported {value!r} on {topic}, showed {shown!r}" + ("" if ok else " (screens not answering)")
     if skill == "refuse":
         reason = step.get("reason") or "I can't do that."
         set_face("sad")
