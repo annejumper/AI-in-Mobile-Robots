@@ -213,13 +213,22 @@ def bridge_call(name, *args):
         return None
 
 
-def matrix_text(text):
+def matrix_text(text, max_wait=None):
+    """Show text on the LED matrix and chest screen, and in the page's speech bubble.
+
+    Waits until the matrix has scrolled it (or max_wait seconds, then carries on while
+    it finishes scrolling)."""
     # The matrix font is ASCII only: emoji and accents would draw as junk.
+    for a, b in (("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'), ("\u201d", '"'), ("\u2014", "-"),
+                 ("\u2013", "-"), ("\u2026", "...")):
+        text = text.replace(a, b)
     text = text.strip()[:120].encode("ascii", "replace").decode() or "?"
+    publish(T_PUPPET, {"t": "text", "text": text, "src": "llm"})
     if bridge_call("show_text", text) is None and not bridge_ok:
         return False
-    publish(T_PUPPET, {"t": "text", "text": text, "src": "llm"})
     deadline = time.time() + 4 + 0.6 * len(text)   # ~6 columns per char at 70 ms
+    if max_wait is not None:
+        deadline = min(deadline, time.time() + max_wait)
     time.sleep(0.3)
     while time.time() < deadline and not stop_event.is_set():
         busy = bridge_call("busy")
@@ -227,6 +236,11 @@ def matrix_text(text):
             break
         time.sleep(0.2)
     return bridge_ok
+
+
+def say(text, max_wait=3):
+    """Chris's own words (quips, brags, refusals): screens + speech bubble, held ~3 s."""
+    return matrix_text(text, max_wait)
 
 
 # -------------------------------------------------------------- hardware ----
@@ -571,6 +585,7 @@ def on_message(c, userdata, msg):
             drained += 1
         log(f"STOP: abandoned current plan, cleared {drained} queued commands")
         publish(T_REPLY, "Fine. Stopped.")
+        threading.Thread(target=say, args=("Fine. Stopped.", 0), daemon=True).start()
         return
     if low.startswith("/model"):
         want = low.split()[-1]
@@ -781,16 +796,20 @@ def run_step(i, n, step):
         return f"waited {step.get('seconds')} s"
     if skill == "send_mqtt":
         topic = resolve_topic(step.get("topic"))
-        publish(topic, str(step.get("message", "")))
-        return f"sent {step.get('message')!r} on {topic}"
+        message = str(step.get("message", ""))
+        publish(topic, message)
+        if message.strip():
+            say(message)
+        return f"sent {message!r} on {topic}"
     if skill == "report":
         what = step.get("what")
         topic = resolve_topic(step.get("topic"))
         raw = info_value(what)
         value = sassy(what, raw)
         publish(topic, value)
-        shown = screen_text(what, raw)          # and on the LED matrix + chest screen
-        ok = matrix_text(shown)
+        quip = value[len(raw):].lstrip(". ")     # sassy() puts the quip after the value
+        shown = screen_text(what, raw) + (f". {quip}" if quip else "")
+        ok = say(shown, max_wait=6)             # screens + speech bubble
         return f"reported {value!r} on {topic}, showed {shown!r}" + ("" if ok else " (screens not answering)")
     if skill == "refuse":
         reason = step.get("reason") or "I can't do that."
@@ -798,7 +817,7 @@ def run_step(i, n, step):
         for ms, joints in GESTURES["shrug"]:
             move(ms, joints)
         publish(T_REPLY, f"Nope. {reason}")
-        matrix_text("?")
+        say(f"Nope. {reason}")
         return f"refused: {reason}"
     return f"skipped unknown skill {skill!r}"
 
