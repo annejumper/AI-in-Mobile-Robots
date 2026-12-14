@@ -24,7 +24,7 @@ struct Servo5 {
   char mark = '-';                       // last mark: H(ome), T(op) or -
   bool moving = false;
   // 180 (positional) servos
-  bool positional = false;
+  bool positional = true;                // all five are SG90s (2026-12-13); calib.html can switch one to 360
   float cur = 0;                         // pulse being sent now, us (0 = none yet: servo limp)
   float mid = 1500;                      // head: pulse facing forward
   float aLo = 0, aHi = 0;                // head: angle (deg) at the lo / hi pulse

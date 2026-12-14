@@ -243,7 +243,7 @@ def load_calib():
     for ch, name in enumerate(SERVOS):
         c = cal.get("servos", {}).get(name)
         if c:
-            typ = 1 if c.get("type") == "180" else 0
+            typ = 1 if c.get("type", "180") == "180" else 0
             bridge_call("set_config", f"{ch},{c['stop']},{c['sign']},{c['t_pos']},{c['t_neg']},{c['lo']},{c['hi']},"
                                       f"{typ},{c.get('mid', 1500)},{c.get('a_lo', 0)},{c.get('a_hi', 0)}")
     log(f"servo calibration loaded from {CALIB_FILE}")

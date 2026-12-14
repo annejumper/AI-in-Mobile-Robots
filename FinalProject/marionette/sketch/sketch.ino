@@ -14,7 +14,7 @@
 //   PCA9685 (0x45, found automatically): ch0 head, ch1 left arm, ch2 right arm,
 //                                        ch3 left leg, ch4 right leg
 //
-// Each servo is one of two types, chosen per servo on web/calib.html:
+// Each servo is one of two types, chosen per servo on web/calib.html (default 180):
 //
 // 180 (positional, SG90): a pulse sets an angle. Calibration records the pulse at each
 // end of the safe range (limbs: home and top; head: left, center, right), and every
