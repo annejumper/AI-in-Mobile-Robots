@@ -46,6 +46,8 @@ T_PUPPET, T_LIVE, T_LLM, T_LOG = f"{BASE}/puppet", f"{BASE}/puppet/live", f"{BAS
 T_CALIB, T_CALIB_STATE, T_CALIB_SAVED = f"{BASE}/calib", f"{BASE}/calib/state", f"{BASE}/calib/saved"
 
 APP_DIR = "/app"
+LLM_CACHE = f"{APP_DIR}/llm_cache"        # saved system-prompt state, one file per model+prompt
+os.makedirs(LLM_CACHE, exist_ok=True)
 MODELS = {
     "small": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
     "big": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
@@ -735,7 +737,7 @@ def start_llm(which=None):
         llm_proc = subprocess.Popen(
             [f"{APP_DIR}/bin/llama-server", "-m", f"{APP_DIR}/models/{MODELS[which]}",
              "--host", "127.0.0.1", "--port", "8081", "-t", "4", "-c", "2048", "-np", "1",
-             "--no-webui"],
+             "--no-webui", "--slot-save-path", f"{LLM_CACHE}/"],
             env=env, stdout=open("/tmp/llama.log", "w"), stderr=subprocess.STDOUT)
         for _ in range(180):
             if planner.server_ready():
@@ -744,12 +746,31 @@ def start_llm(which=None):
                 set_state("error", "llama-server exited, see /tmp/llama.log")
                 return
             time.sleep(1)
-        set_state("warming up", "reading the system prompt once (cached after)")
         bridge_call("set_face", FACE_IDS["thinking"])
+        # Reading the system prompt takes ~3.5 min on the UNO Q. The first time,
+        # save what the model built while reading it (its key/value cache) to a
+        # file; on later starts load that file instead of reading again.
+        name = planner.cache_name(MODELS[which])
+        t0 = time.time()
+        restored = False
+        if os.path.exists(f"{LLM_CACHE}/{name}"):
+            set_state("warming up", "loading the saved system prompt")
+            try:
+                planner.slot("restore", name)
+                restored = True
+            except Exception as exc:
+                log(f"couldn't load the saved prompt ({exc}); reading it instead")
+        if not restored:
+            set_state("warming up", "reading the system prompt (saved for next time)")
         try:
-            t0 = time.time()
             planner.plan("reset", max_tokens=30)
-            log(f"LLM ready: {MODELS[which]} (warm-up {time.time() - t0:.0f} s)")
+            log(f"LLM ready: {MODELS[which]} (warm-up {time.time() - t0:.0f} s, "
+                f"{'loaded saved prompt' if restored else 'read the prompt'})")
+            if not restored:
+                planner.slot("save", name)
+                for old in os.listdir(LLM_CACHE):      # saves for older prompts
+                    if old != name:
+                        os.remove(f"{LLM_CACHE}/{old}")
         except Exception as exc:
             log(f"LLM warm-up failed: {exc}")
         with state_lock:
@@ -873,8 +894,9 @@ def handle_command(command):
         except Exception as exc:
             results.append(f"step {i} failed: {exc}")
     wait_settled(3)                       # let the real limbs catch up with the plan
-    if steps[0].get("skill") != "refuse":
-        set_face("happy")
+    chose_face = any(s.get("skill") == "face" for s in steps)
+    if steps[0].get("skill") != "refuse" and not chose_face:
+        set_face("happy")                 # a face the user asked for stays; otherwise he looks pleased
     summary = "; ".join(results)
     with state_lock:
         state["last_result"] = summary
@@ -882,9 +904,12 @@ def handle_command(command):
     log(f"done {command!r}: {summary}")
     set_state("idle")
     publish_status()
-    time.sleep(1.5)
-    if state["state"] == "idle":
-        set_face("idle")
+    shown = face
+
+    def back_to_idle():                   # unless another command changed the face meanwhile
+        if state["state"] == "idle" and face == shown:
+            set_face("idle")
+    threading.Timer(8 if chose_face else 1.5, back_to_idle).start()
 
 
 def worker_thread():

@@ -114,6 +114,21 @@ def messages_for(command):
     return msgs
 
 
+def cache_name(model):
+    """File name for the model's saved "already read the instructions" state.
+    It changes whenever the system prompt or the examples change, so an
+    edited prompt is read afresh once instead of using a stale save."""
+    import hashlib
+    key = json.dumps([model, SYSTEM_PROMPT, EXAMPLES], sort_keys=True).encode()
+    return f"{model.rsplit('.', 1)[0]}-{hashlib.sha1(key).hexdigest()[:12]}.bin"
+
+
+def slot(action, filename):
+    """Save or restore llama-server's key/value cache (needs --slot-save-path)."""
+    with _post(f"/slots/0?action={action}", {"filename": filename}, timeout=120) as r:
+        return json.load(r)
+
+
 def server_ready():
     try:
         with urllib.request.urlopen(LLM_URL + "/health", timeout=2) as r:
