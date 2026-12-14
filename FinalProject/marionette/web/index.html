@@ -419,21 +419,34 @@ setExplain("qwen2.5-0.5b-instruct");
 // ------------------------------------------------------------- hand tracking ---
 const video = $("cam");
 let landmarker = null, camOn = false;
-$("camBtn").onclick = async () => {
-  $("camBtn").disabled = true; $("camBtn").textContent = "Loading hand tracker…";
+$("camBtn").onclick = () => (camOn ? stopCamera() : startCamera());
+async function startCamera() {
+  $("camBtn").disabled = true; $("camBtn").textContent = landmarker ? "Starting camera…" : "Loading hand tracker…";
   try {
-    const fileset = await FilesetResolver.forVisionTasks(new URL("vendor/wasm", location.href).href);
-    const opts = delegate => ({ baseOptions: { delegate,
-      modelAssetPath: new URL("vendor/gesture_recognizer.task", location.href).href },
-      runningMode: "VIDEO", numHands: 2 });
-    try { landmarker = await GestureRecognizer.createFromOptions(fileset, opts("GPU")); }
-    catch (e) { landmarker = await GestureRecognizer.createFromOptions(fileset, opts("CPU")); }
+    if (!landmarker) {                  // loaded once; a restart after Stop is quick
+      const fileset = await FilesetResolver.forVisionTasks(new URL("vendor/wasm", location.href).href);
+      const opts = delegate => ({ baseOptions: { delegate,
+        modelAssetPath: new URL("vendor/gesture_recognizer.task", location.href).href },
+        runningMode: "VIDEO", numHands: 2 });
+      try { landmarker = await GestureRecognizer.createFromOptions(fileset, opts("GPU")); }
+      catch (e) { landmarker = await GestureRecognizer.createFromOptions(fileset, opts("CPU")); }
+    }
     video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 960, height: 540 }, audio: false });
-    await video.play(); camOn = true; $("camBtn").style.display = "none"; pill("pHand", "hand: looking", "");
+    await video.play(); camOn = true; pill("pHand", "hand: looking", "");
+    $("camBtn").disabled = false; $("camBtn").textContent = "Stop camera";
   } catch (err) {
     $("camBtn").disabled = false; $("camBtn").textContent = "Camera failed, retry"; addLog("camera: " + err.message);
   }
-};
+}
+function stopCamera() {
+  camOn = false;
+  (video.srcObject?.getTracks() || []).forEach(t => t.stop());   // the webcam light goes off
+  video.srcObject = null;
+  hands = []; handPose = null; updateSign(null, performance.now());
+  if (client.connected)                 // the real Chris goes back to rest, not frozen in the last hand pose
+    client.publish(T.live, JSON.stringify({ joints: roundAll(REST), src: "hand" }));
+  pill("pHand", "hand: off", ""); $("camBtn").textContent = "Start camera";
+}
 
 const TIPS = [4, 8, 12, 16, 20];
 // Joints of each finger from its base to its tip (MediaPipe's numbering, 0 = wrist).
