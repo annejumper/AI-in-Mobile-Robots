@@ -123,10 +123,10 @@
   </aside>
 </div>
 
-<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="vendor/mqtt.min.js"></script>   <!-- mqtt.js 5.10.1 -->
 <script type="module">
-import { FilesetResolver, GestureRecognizer } from
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+// MediaPipe Tasks Vision 0.10.14 and its gesture model, served by the board with this page
+import { FilesetResolver, GestureRecognizer } from "./vendor/vision_bundle.mjs";
 
 const NAME = new URLSearchParams(location.search).get("name") || "anne";
 const BASE = `ME193/q/${NAME}`;
@@ -155,7 +155,9 @@ const FACES = {
 };
 
 // --------------------------------------------------------------------- mqtt ---
-const client = mqtt.connect("ws://test.mosquitto.org:8080", { clientId: "chris-web-" + Math.random().toString(16).slice(2, 8) });
+// An https page may only open encrypted websockets: wss on 8081 there, ws on 8080 otherwise.
+const BROKER = location.protocol === "https:" ? "wss://test.mosquitto.org:8081" : "ws://test.mosquitto.org:8080";
+const client = mqtt.connect(BROKER, { clientId: "chris-web-" + Math.random().toString(16).slice(2, 8) });
 let boardSeen = 0, boardStatus = null;
 client.on("connect", () => { pill("pMqtt", "MQTT connected", "ok"); client.subscribe(`${BASE}/#`); client.subscribe("fred"); });
 client.on("close", () => pill("pMqtt", "MQTT offline", "bad"));
@@ -420,9 +422,9 @@ let landmarker = null, camOn = false;
 $("camBtn").onclick = async () => {
   $("camBtn").disabled = true; $("camBtn").textContent = "Loading hand tracker…";
   try {
-    const fileset = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    const fileset = await FilesetResolver.forVisionTasks(new URL("vendor/wasm", location.href).href);
     const opts = delegate => ({ baseOptions: { delegate,
-      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task" },
+      modelAssetPath: new URL("vendor/gesture_recognizer.task", location.href).href },
       runningMode: "VIDEO", numHands: 2 });
     try { landmarker = await GestureRecognizer.createFromOptions(fileset, opts("GPU")); }
     catch (e) { landmarker = await GestureRecognizer.createFromOptions(fileset, opts("CPU")); }

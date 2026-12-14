@@ -37,7 +37,7 @@ These commands are handled without the LLM, so they're instant:
 - `/stop` abandons the current plan and clears the queue.
 - `/model small` or `/model big` switches models.
 
-**Props.** `throw_frisbee` and `play_violin` tell the page to put a prop in Chris's hand (`{"t":"prop","prop":"violin","action":"hold"}` on `ME193/q/anne/puppet`). When the frisbee is let go, it sails off across the valley with a whoosh from the laptop, and the chest screen shows a frisbee during the throw. While the violin plays, the laptop plays about 25 s of a recording from `web/music/` (gitignored, so they stay off GitHub): *Swan Lake*, the Ländler, or a Tchaikovsky piece. A word in the command picks the piece ("play Swan Lake on your violin"); otherwise it's the Tchaikovsky. If a file is missing, the page synthesizes an original ländler through Web Audio instead. Chris's chest screen and the LED matrix show a violin while he plays.
+**Props.** `throw_frisbee` and `play_violin` tell the page to put a prop in Chris's hand (`{"t":"prop","prop":"violin","action":"hold"}` on `ME193/q/anne/puppet`). When the frisbee is let go, it sails off across the valley with a whoosh from the laptop, and the chest screen shows a frisbee during the throw. While the violin plays, the laptop plays about 25 s of a recording from `marionette/web/music/` (gitignored, so they stay off GitHub): *Swan Lake*, the Ländler, or a Tchaikovsky piece. A word in the command picks the piece ("play Swan Lake on your violin"); otherwise it's the Tchaikovsky. If a file is missing, the page synthesizes an original ländler through Web Audio instead. Chris's chest screen and the LED matrix show a violin while he plays.
 
 **Sass.** The prompt says Chris "talks like a cheeky diva" whenever he writes his own words: messages you didn't spell out ("brag about it on topic fred") and refusal reasons. Text you dictate is still copied exactly, so "message I am done" sends "I am done". Reports get a canned quip from code after the value ("CPU 62.4 C. Still cooler than you."), so the number always comes first.
 
@@ -127,17 +127,20 @@ Accuracy on 24 test commands (18 the doll can do, 6 it should refuse); v4 and v5
 ```sh
 python ~/AI_in_mobile_robotics/tools/deploy.py FinalProject/marionette/python/main.py
 ```
+Chris is the board's default app, so he starts by himself when the board powers up. He's ready about 15 s later: the first start after a prompt change reads the system prompt (about 3.5 min) and saves the model's state to `llm_cache/` on the board; later starts load that file instead.
+
+For a Python-only change there's no need for a full deploy, which re-uploads the sketch and can freeze the MPU-6050's I2C bus. Instead: `adb push` the file into `/home/arduino/ArduinoApps/marionette/python/` and run `docker restart marionette-main-1` on the board.
 The model files and llama.cpp aren't in git, because they're too big. They live on the board in `/home/arduino/ArduinoApps/marionette/{models,bin}`. To set up a new board:
 - llama.cpp: download `llama-b13072-bin-ubuntu-arm64.tar.gz` from the [llama.cpp releases](https://github.com/ggml-org/llama.cpp/releases) and extract it into `bin/`.
 - Models: get `qwen2.5-0.5b-instruct-q4_k_m.gguf` and `qwen2.5-1.5b-instruct-q4_k_m.gguf` from Hugging Face (`Qwen/Qwen2.5-0.5B-Instruct-GGUF`, `Qwen/Qwen2.5-1.5B-Instruct-GGUF`) and put them in `models/`.
 
 **Network.** On school Wi-Fi the board reaches `test.mosquitto.org` directly. With no Wi-Fi, run `tools/usb_mqtt.sh` on the laptop. It relays the board's MQTT connection over USB (adb reverse), and the app falls back to it automatically.
 
-**The puppet page** (on the laptop; the webcam needs `localhost`):
-```sh
-cd FinalProject/web && python3 -m http.server 8000      # then open http://localhost:8000
-```
-Click **Start camera** and hold up one or two hands. Lift a finger to pull its string; relax it and the limb drops. Tilt your hand to turn his head. Hold a hand sign to send a command (see [Hand signs](#hand-signs)). Turn the laptop sound up for the violin. The recordings go in `web/music/` (see `PIECES` in `marionette/python/main.py`). To use a real photo of Chris's face, put a `chris.png` next to `index.html`.
+**The puppet page** is served by the board itself (`marionette/python/webserver.py` serves `marionette/web/`, including the MQTT and MediaPipe libraries and the gesture model in `web/vendor/`). It still runs in the laptop's browser: the hand tracking, drawing and music happen there. Browsers only allow the webcam on https or localhost, so there are two ways in:
+- **Over Wi-Fi:** <https://chrisbust.local:8443>, with the laptop on the same network as the board. The certificate is self-signed, so the first visit warns: click **Advanced → Proceed**. Over https the page reaches the broker on `wss://test.mosquitto.org:8081`.
+- **Over the USB cable:** run `adb forward tcp:8000 tcp:8000`, then open <http://localhost:8000>.
+
+Click **Start camera** and hold up one or two hands. Lift a finger to pull its string; relax it and the limb drops. Tilt your hand to turn his head. Hold a hand sign to send a command (see [Hand signs](#hand-signs)). Turn the laptop sound up for the violin. The recordings go in `marionette/web/music/` (see `PIECES` in `marionette/python/main.py`). To use a real photo of Chris's face, put a `chris.png` next to `index.html`.
 
 **From a terminal:** `python3 tools/mqtt_cli.py "wave and tell me your yaw"` (needs `pip install paho-mqtt`).
 
@@ -155,7 +158,7 @@ The hardware, all on the UNO Q's microcontroller (wiring is in the header of [ma
   - **Head, closed loop.** The gyro's yaw says where the head really points, and calibration records its left and right limits. If the head turns the wrong way or stops getting closer to its target (for example, the battery is off), it stops and reports a fault.
   - **Off when still.** A servo that has reached its target gets no pulses at all (PCA9685 full-off), so it can't creep. A servo that isn't calibrated never moves on its own.
 
-**Calibrating:** deploy the app, then open `web/calib.html` (served the same way as the puppet page, at `http://localhost:8000/calib.html`). Each servo has hold-to-run − / + buttons and step-by-step instructions. Press **Save calibration** at the end. The calibration lives on the board in `/app/servo_calib.json` (redeploying keeps it), with a backup copy retained on MQTT at `ME193/q/anne/calib/saved`. While the page is open, poses don't move the servos; press **Done** to hand control back.
+**Calibrating:** deploy the app, then open `calib.html` next to the puppet page (<https://chrisbust.local:8443/calib.html>, or <http://localhost:8000/calib.html> over USB). Each servo has hold-to-run − / + buttons and step-by-step instructions. Press **Save calibration** at the end. The calibration lives on the board in `/app/servo_calib.json` (redeploying keeps it), with a backup copy retained on MQTT at `ME193/q/anne/calib/saved`. While the page is open, poses don't move the servos; press **Done** to hand control back.
 
 `hwtest/` is the bring-up app: it scans both I2C buses, moves each servo once, and shows the IMU on the OLED.
 

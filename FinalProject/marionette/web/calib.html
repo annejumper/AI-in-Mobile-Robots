@@ -97,7 +97,7 @@
   <div id="log"></div>
 </main>
 
-<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="vendor/mqtt.min.js"></script>   <!-- mqtt.js 5.10.1 -->
 <script>
 const NAME = "anne";
 const BASE = `ME193/q/${NAME}`;
@@ -111,7 +111,9 @@ const $ = id => document.getElementById(id);
 let st = null, lastState = 0;
 
 // ------------------------------------------------------------------ mqtt ---
-const client = mqtt.connect("ws://test.mosquitto.org:8080", { clientId: "chris-calib-" + Math.random().toString(16).slice(2, 8) });
+// An https page may only open encrypted websockets: wss on 8081 there, ws on 8080 otherwise.
+const BROKER = location.protocol === "https:" ? "wss://test.mosquitto.org:8081" : "ws://test.mosquitto.org:8080";
+const client = mqtt.connect(BROKER, { clientId: "chris-calib-" + Math.random().toString(16).slice(2, 8) });
 client.on("connect", () => {
   pill("pMqtt", "MQTT connected", "ok");
   client.subscribe(T_STATE);

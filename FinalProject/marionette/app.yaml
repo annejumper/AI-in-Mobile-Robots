@@ -2,5 +2,7 @@ name: Chris the Marionette
 description: "On-device LLM marionette: takes English commands over MQTT (ME193/q/anne/cmd), plans them with a small LLM running on the UNO Q (llama.cpp, grammar-constrained JSON), drives a virtual marionette and the LED matrix, and reports back over MQTT."
 icon: 🎭
 version: "0.1.0"
-ports: []
+ports:              # the web pages (python/webserver.py)
+  - 8000             # http, for the USB cable: adb forward tcp:8000 tcp:8000
+  - 8443             # https, over Wi-Fi: https://chrisbust.local:8443
 bricks: []

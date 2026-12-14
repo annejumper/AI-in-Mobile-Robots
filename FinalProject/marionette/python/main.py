@@ -38,6 +38,7 @@ import paho.mqtt.client as mqtt
 from arduino.app_utils import App, Bridge
 
 import planner
+import webserver
 
 NAME = "anne"
 BASE = f"ME193/q/{NAME}"
@@ -924,6 +925,7 @@ def worker_thread():
             set_state("idle")
 
 
+webserver.start(log)      # the web pages, served from the board
 threading.Thread(target=mqtt_thread, daemon=True).start()
 threading.Thread(target=heartbeat_thread, daemon=True).start()
 threading.Thread(target=start_llm, daemon=True).start()
