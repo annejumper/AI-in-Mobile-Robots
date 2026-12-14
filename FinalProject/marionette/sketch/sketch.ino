@@ -153,8 +153,17 @@ const char *FACES[][ROWS] = {
     "#######......",
     ".#####.......",
     "..###........"},
+  {  // 9 frisbee (while he throws; the chest screen draws a bigger one)
+    ".............",
+    ".............",
+    "....#####....",
+    "..##.....##..",
+    ".#.........#.",
+    "#############",
+    ".###########.",
+    "............."},
 };
-const int FACE_VIOLIN = 8;
+const int FACE_VIOLIN = 8, FACE_FRISBEE = 9;
 const int NUM_FACES = sizeof(FACES) / sizeof(FACES[0]);
 
 // =================================================================== I2C ====
@@ -267,7 +276,7 @@ class Oled : public ArduinoGraphics {
   void blob(int cx, int cy, int rx, int ry, bool on = true) {   // filled ellipse
     for (int y = -ry; y <= ry; y++)
       for (int x = -rx; x <= rx; x++)
-        if ((long)x * x * ry * ry + (long)y * y * rx * rx <= (long)rx * rx * ry * ry) set(cx + x, cy + y, on, on, on);
+        if ((long)x * x * ry * ry + (long)y * y * rx * rx < (long)rx * rx * ry * ry) set(cx + x, cy + y, on, on, on);
   }
   void seg(int x0, int y0, int x1, int y1, bool on = true) {    // 1-px line (Bresenham)
     int dx = abs(x1 - x0), dy = -abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
@@ -351,6 +360,20 @@ void oledDrawViolin() {
   oledDirty = true;
 }
 
+// A frisbee seen from the side, flying left to right, with motion lines behind it.
+void oledDrawFrisbee() {
+  memset(oled.buf, 0, sizeof(oled.buf));
+  oled.blob(72, 36, 46, 15);             // the disc
+  oled.blob(72, 33, 39, 9, false);       // dark inside of the rim
+  oled.blob(72, 31, 32, 5);              // the dome
+  oled.fill(30, 40, 85, 2, false);       // the rim's lip
+  for (int k = 0; k < 4; k++) {          // motion lines
+    int y = 22 + k * 7, len = k == 1 || k == 2 ? 20 : 12;
+    oled.fill(2 + (20 - len), y, len, 2);
+  }
+  oledDirty = true;
+}
+
 // Word-wrap text into at most maxLines lines of at most `width` characters.
 int wrap(const char *s, char lines[][22], int width, int maxLines) {
   int n = 0;
@@ -426,7 +449,11 @@ void matrixPump(unsigned long now) {
   if (wantedFace != shownFace) {
     shownFace = wantedFace;
     matrixDrawFace(shownFace);
-    if (hasOled) { if (shownFace == FACE_VIOLIN) oledDrawViolin(); else oledDrawFace(shownFace); }
+    if (hasOled) {
+      if (shownFace == FACE_VIOLIN) oledDrawViolin();
+      else if (shownFace == FACE_FRISBEE) oledDrawFrisbee();
+      else oledDrawFace(shownFace);
+    }
   }
 }
 

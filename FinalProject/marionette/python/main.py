@@ -54,7 +54,7 @@ MODELS = {
 MODEL_FILE = os.path.join(APP_DIR, "model.txt")   # remembers the choice across restarts
 
 FACE_IDS = {"happy": 0, "sad": 1, "surprised": 2, "thinking": 3, "sleepy": 4,
-            "love": 5, "angry": 6, "idle": 7, "violin": 8}   # violin: only while he plays
+            "love": 5, "angry": 6, "idle": 7, "violin": 8, "frisbee": 9}   # props: only while he uses them
 
 START = time.time()
 state_lock = threading.Lock()
@@ -750,8 +750,8 @@ def run_step(i, n, step):
             frames = violin_frames(VIOLIN_SECONDS)
         if prop:
             publish(T_PUPPET, hold)
-        if prop == "violin":            # a violin on the chest screen and LED matrix while he plays
-            bridge_call("set_face", FACE_IDS["violin"])
+        if prop:                        # the prop on the chest screen and LED matrix while he uses it
+            bridge_call("set_face", FACE_IDS[prop])
         try:
             for i, (ms, joints) in enumerate(frames):
                 if stop_event.is_set():
@@ -762,7 +762,7 @@ def run_step(i, n, step):
         finally:
             if prop:
                 publish(T_PUPPET, {"t": "prop", "prop": None, "src": "llm"})
-            if prop == "violin":
+            if prop:
                 bridge_call("set_face", FACE_IDS.get(face, 7))
         return f"did {name}" + (f" ({hold['music']})" if prop == "violin" else "")
     if skill == "turn_head":
