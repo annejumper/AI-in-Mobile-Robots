@@ -239,7 +239,7 @@ def load_calib():
     except (OSError, ValueError):
         return False
     bridge_call("set_speed", int(cal.get("speed", 150)))
-    bridge_call("set_gyro_sign", int(cal.get("gyro_sign", 1)))
+    bridge_call("set_gyro_sign", int(cal.get("gyro_sign", -1)))
     for ch, name in enumerate(SERVOS):
         c = cal.get("servos", {}).get(name)
         if c:
@@ -342,7 +342,7 @@ def handle_calib(text):
         bridge_call("set_speed", int(m["us"]))
         calib_reply("speed changed: re-measure the arms and legs (home -> top -> home)")
     elif cmd == "gyro_flip":
-        bridge_call("set_gyro_sign", -1 if m.get("on") else 1)
+        bridge_call("set_gyro_sign", 1 if m.get("on") else -1)   # default: MPU z down
     elif cmd == "goto":
         st = get_hw_state()
         if st:

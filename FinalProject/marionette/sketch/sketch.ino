@@ -8,7 +8,8 @@
 //   UNO Q 3.3V, GND, SDA (D20), SCL (D21) -> PCA9685 side 1 VCC, GND, SDA, SCL
 //   PCA9685 side 2 SDA, SCL, GND           -> OLED SDA, SCL, GND
 //   UNO Q 5V -> breadboard row             -> OLED VCC and MPU VCC
-//   MPU-6050 SDA -> A4, SCL -> A5, GND -> UNO Q GND (its own I2C bus, Wire2)
+//   MPU-6050 SDA -> A4, SCL -> A5, GND -> UNO Q GND (its own I2C bus, Wire2);
+//   mounted in the back of the head upside down: z points DOWN
 //   Servo battery (USB 5 V)                -> PCA9685 V+ terminal (red +, black -)
 //   PCA9685 (0x45, found automatically): ch0 head, ch1 left arm, ch2 right arm,
 //                                        ch3 left leg, ch4 right leg
@@ -395,7 +396,8 @@ struct Servo5 {
 };
 Servo5 sv[NSERVO];
 int speedUs = 150;                       // offset from stopUs used for all calibrated moves
-int gyroSign = 1;                        // +1: gyro z + (CCW seen from above) = head to your right
+int gyroSign = -1;                       // MPU mounted z DOWN (2026-12-13), so turning to your right
+                                         // reads as gyro z -. (z up would be +1.)
 bool configured = false;                 // python/main.py has loaded the saved calibration
 char fault[72] = "";
 float headStartErr = 0, headBestErr = 0;

@@ -260,7 +260,7 @@ function render() {
       : `position <b>${st.pos[i].toFixed(2)}</b>  target ${st.tgt[i]}  ${moving}<br>` +
         `home→top <b>${st.tp[i] || "--"}</b> ms  top→home <b>${st.tn[i] || "--"}</b> ms  last mark ${{ H: "home", T: "top", "-": "none" }[st.mark[i]]}  run since ${st.run[i]} ms`;
     setIfIdle(q(".rev"), st.sign[i] < 0, "checked");
-    if (s.head) setIfIdle(q(".gflip"), st.gs < 0, "checked");
+    if (s.head) setIfIdle(q(".gflip"), st.gs > 0, "checked");
     setIfIdle(q(".trim"), st.stop[i]);
   }
 }
